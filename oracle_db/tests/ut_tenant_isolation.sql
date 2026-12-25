@@ -38,9 +38,10 @@ AS
         v_admin_bad_priv NUMBER;
         v_oper_base_priv NUMBER;
     BEGIN
-        -- 1. Every table with restaurant_id (except exchange_rates which has v_exchange_rates) must have v_<table>
+        -- 1. Every base table with restaurant_id must have a secured view v_<table>
         SELECT COUNT(*) INTO v_missing_views
         FROM all_tab_columns c
+        JOIN all_tables t ON t.owner = c.owner AND t.table_name = c.table_name
         WHERE c.owner = 'RIP_OWNER'
           AND c.column_name = 'RESTAURANT_ID'
           AND NOT EXISTS (
@@ -134,7 +135,6 @@ AS
         ut.expect(v_cross_insert_failed).to_equal(1);
 
         RIP_OWNER.pkg_ctx.clear_tenant;
-        ROLLBACK;
     END test_cross_tenant_isolation;
 
     PROCEDURE test_set_job_tenant_restricted

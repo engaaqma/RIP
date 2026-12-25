@@ -13,7 +13,7 @@ services:
       - oracle_data:/opt/oracle/oradata
       - ./oracle_init:/opt/oracle/scripts/setup:ro
     healthcheck:
-      test: ["CMD-SHELL", "healthcheck.sh"]
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
       interval: 30s
       timeout: 15s
       retries: 10
@@ -30,10 +30,11 @@ services:
       oracle:
         condition: service_healthy
     environment:
-      CONN_STRING: "sys/${ORACLE_SYS_PASSWORD}@oracle:1521/FREEPDB1"
+      CONN_STRING: "oracle:1521/FREEPDB1"
       ORACLE_PWD: ${ORACLE_SYS_PASSWORD}
+      ORACLE_USER_PWD: ${ORACLE_SYS_PASSWORD}
     ports:
-      - "${ORDS_PORT:-8080}:8080"
+      - "${ORDS_PORT:-8181}:8080"
     volumes:
       - ords_config:/etc/ords/config
     healthcheck:
@@ -46,7 +47,7 @@ services:
       - rip_internal
 
   redis:
-    image: redis:7.4-alpine
+    image: redis:7-alpine
     container_name: rip-redis
     restart: unless-stopped
     mem_limit: 256m

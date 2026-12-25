@@ -11,7 +11,7 @@ from uuid import UUID
 import oracledb
 
 from ai_service_fastapi.app.core.ids import raw16_to_uuid, uuid7, uuid_to_raw16
-from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
+from ai_service_fastapi.app.db.oracle_client import OraclePoolManager, _map_oracle_ctx_error
 from ai_service_fastapi.app.schemas.auth import (
     AuditLogItem,
     BranchResponse,
@@ -389,15 +389,18 @@ class OracleAuthRepository:
         with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 p_role = cur.var(oracledb.DB_TYPE_VARCHAR, 20)
-                cur.callproc(
-                    "RIP_OWNER.pkg_auth.switch_session_restaurant",
-                    [
-                        uuid_to_raw16(session_id),
-                        uuid_to_raw16(user_id),
-                        uuid_to_raw16(new_restaurant_id),
-                        p_role,
-                    ],
-                )
+                try:
+                    cur.callproc(
+                        "RIP_OWNER.pkg_auth.switch_session_restaurant",
+                        [
+                            uuid_to_raw16(session_id),
+                            uuid_to_raw16(user_id),
+                            uuid_to_raw16(new_restaurant_id),
+                            p_role,
+                        ],
+                    )
+                except oracledb.Error as exc:
+                    raise _map_oracle_ctx_error(exc) from exc
             conn.commit()
             return str(p_role.getvalue())  # type: ignore[return-value]
 
@@ -714,16 +717,27 @@ class OracleAuthRepository:
     def list_audit_logs(self, session_id: UUID, limit: int, offset: int) -> list[AuditLogItem]:
         with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, restaurant_id, actor_user_id, event_type,
-                           target_type, target_id, request_id, created_at
-                    FROM RIP_OWNER.v_audit_logs
-                    ORDER BY created_at DESC
-                    OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
-                    """,
-                    {"off": offset, "lim": limit},
-                )
+                role = cur.callfunc("RIP_OWNER.pkg_ctx.get_role", oracledb.DB_TYPE_VARCHAR)
+                if str(role or "") == "platform_admin":
+                    out_cur = cur.var(oracledb.CURSOR)
+                    cur.callproc(
+                        "RIP_OWNER.pkg_auth.get_platform_audit_logs",
+                        [limit, offset, out_cur],
+                    )
+                    ref_cur = out_cur.getvalue()
+                    rows = ref_cur.fetchall() if ref_cur is not None else []
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, restaurant_id, actor_user_id, event_type,
+                               target_type, target_id, request_id, created_at
+                        FROM RIP_OWNER.v_audit_logs
+                        ORDER BY created_at DESC
+                        OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
+                        """,
+                        {"off": offset, "lim": limit},
+                    )
+                    rows = cur.fetchall()
                 return [
                     AuditLogItem(
                         id=raw16_to_uuid(r[0]),
@@ -735,5 +749,5 @@ class OracleAuthRepository:
                         request_id=str(r[6]),
                         created_at=r[7],
                     )
-                    for r in cur.fetchall()
+                    for r in rows
                 ]

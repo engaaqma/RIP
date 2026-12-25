@@ -33,10 +33,10 @@
 
 | الجدول | النطاق | الوصف | الأعمدة الحرجة |
 |---|---|---|---|
-| `users` | هوية (`v_users_self` / `v_admin_users`) | حسابات المستخدمين (`email` معرّف الدخول `D-08`) | `email`, `password_hash` (Argon2id), `is_platform_admin`, `is_active`, `must_change_password`, `failed_login_attempts`, `locked_until` |
+| `users` | هوية (`v_admin_users` / عبر `pkg_auth`) | حسابات المستخدمين (`email` معرّف الدخول `D-08`) | `email`, `password_hash` (Argon2id), `is_platform_admin`, `is_active`, `must_change_password`, `failed_login_attempts`, `locked_until` |
 | `branches` | مستأجر (`v_branches`) | فروع المطعم | `restaurant_id`, `name_ar`, `name_en`, `is_active` |
 | `restaurant_memberships` | مستأجر + مستخدم (`v_restaurant_memberships`) | ربط المستخدم بالمطعم والدور | `restaurant_id`, `user_id`, `role` (`owner/manager/viewer`), `is_active` |
-| `sessions` | هوية (`v_sessions`) | جلسات المستخدمين وتدوير Refresh Token وكشف السرقة (`AUT-04/05`) | `id` (`sid`), `user_id`, `active_restaurant_id`, `refresh_token_hash`, `token_family_id`, `revoked_at`, `revoke_reason` |
-| `audit_logs` | تدقيق إدراج فقط (`DB-05`, `SEC-03`) | سجل الأحداث الأمنية والتشغيلية (بلا تعديل أو حذف) | `restaurant_id`, `actor_user_id`, `event_type`, `target_type`, `target_id`, `metadata_json`, `request_id` |
+| `sessions` | هوية (عبر `pkg_auth` / `pkg_ctx` فقط) | جلسات المستخدمين وتدوير Refresh Token وكشف السرقة (`AUT-04/05`) | `id` (`sid`), `user_id`, `active_restaurant_id`, `refresh_token_hash`, `token_family_id`, `revoked_at`, `revoke_reason` |
+| `audit_logs` | تدقيق إدراج فقط (`v_audit_logs` / `v_admin_audit_logs`، `DB-05`, `SEC-03`) | سجل الأحداث الأمنية والتشغيلية (بلا تعديل أو حذف، محمي بـ `trg_audit_logs_immutable`) | `restaurant_id`, `actor_user_id`, `event_type`, `target_type`, `target_id`, `metadata_json`, `request_id` |
 | `notifications` | مستأجر (`v_notifications`) | الإشعارات داخل التطبيق (`ARC-07`, `UX-06`) | `restaurant_id`, `user_id`, `category`, `title_ar`, `body_ar`, `read_at` |
 | `integration_clients` | مستأجر (`v_integration_clients`) | مفاتيح التكامل الخارجية (`AUT-15`) | `restaurant_id`, `name`, `key_prefix`, `key_hash`, `scopes_json`, `revoked_at` |

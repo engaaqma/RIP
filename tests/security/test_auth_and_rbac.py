@@ -628,13 +628,22 @@ def _build_test_env(
     return TestClient(app), repo, settings
 
 
+def _iter_api_routes(routes: list[Any]) -> list[APIRoute]:
+    collected: list[APIRoute] = []
+    for route in routes:
+        if isinstance(route, APIRoute):
+            collected.append(route)
+        elif hasattr(route, "original_router"):
+            collected.extend(_iter_api_routes(route.original_router.routes))
+    return collected
+
+
 def test_route_audit_all_mutations_have_central_role_guard() -> None:
     """API-12: Every POST/PUT/PATCH/DELETE route must have require_role or be whitelisted."""
     client, _, _ = _build_test_env()
     whitelist = {"/api/v1/auth/login", "/api/v1/auth/refresh"}
-    for route in client.app.routes:  # type: ignore[union-attr]
-        if not isinstance(route, APIRoute):
-            continue
+    checked = 0
+    for route in _iter_api_routes(client.app.routes):  # type: ignore[union-attr]
         mutating = route.methods & {"POST", "PUT", "PATCH", "DELETE"}
         if not mutating or route.path in whitelist:
             continue
@@ -644,6 +653,8 @@ def test_route_audit_all_mutations_have_central_role_guard() -> None:
         assert has_guard, (
             f"Mutating route {route.path} {mutating} missing central role guard (API-12)"
         )
+        checked += 1
+    assert checked >= 9
 
 
 def test_password_policy_and_jwt_kid_rotation() -> None:

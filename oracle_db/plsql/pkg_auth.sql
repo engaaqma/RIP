@@ -153,6 +153,12 @@ AS
         p_request_id    IN VARCHAR2,
         p_ip_address    IN VARCHAR2
     );
+
+    PROCEDURE get_platform_audit_logs(
+        p_limit  IN  NUMBER,
+        p_offset IN  NUMBER,
+        p_cursor OUT SYS_REFCURSOR
+    );
 END pkg_auth;
 /
 
@@ -563,8 +569,37 @@ AS
             p_target_type, p_target_id, p_metadata_json, p_request_id, p_ip_address
         );
     END insert_audit_log;
+
+    PROCEDURE get_platform_audit_logs(
+        p_limit  IN  NUMBER,
+        p_offset IN  NUMBER,
+        p_cursor OUT SYS_REFCURSOR
+    ) IS
+    BEGIN
+        assert_app_caller;
+        IF SYS_CONTEXT('RIP_CTX', 'ROLE') != 'platform_admin'
+           OR SYS_CONTEXT('RIP_CTX', 'ROLE') IS NULL THEN
+            RAISE_APPLICATION_ERROR(-20403, 'FORBIDDEN: Platform admin context required.');
+        END IF;
+
+        OPEN p_cursor FOR
+            SELECT id, restaurant_id, actor_user_id, event_type,
+                   target_type, target_id, request_id, created_at
+            FROM RIP_OWNER.audit_logs
+            WHERE restaurant_id IS NULL
+            ORDER BY created_at DESC
+            OFFSET p_offset ROWS FETCH NEXT p_limit ROWS ONLY;
+    END get_platform_audit_logs;
 END pkg_auth;
 /
 
-REVOKE EXECUTE ON RIP_OWNER.pkg_auth FROM PUBLIC;
+DECLARE
+    e_not_granted EXCEPTION;
+    PRAGMA EXCEPTION_INIT(e_not_granted, -1927);
+BEGIN
+    EXECUTE IMMEDIATE 'REVOKE EXECUTE ON RIP_OWNER.pkg_auth FROM PUBLIC';
+EXCEPTION
+    WHEN e_not_granted THEN NULL;
+END;
+/
 GRANT EXECUTE ON RIP_OWNER.pkg_auth TO RIP_APP;

@@ -21,12 +21,26 @@ FORBIDDEN_RUNTIME_USERS = frozenset({"SYS", "SYSTEM", "RIP_OWNER"})
 
 def _map_oracle_ctx_error(exc: oracledb.Error) -> AppError:
     msg = str(exc)
-    if "ORA-20403" in msg or "ACCOUNT_SUSPENDED" in msg:
+    if "ACCOUNT_SUSPENDED" in msg:
         return AppError(
             status_code=403,
             code="ACCOUNT_SUSPENDED",
             message_ar="تم تعليق الحساب أو المطعم. تواصل مع إدارة المنصة.",
             message_en="Account or restaurant is suspended. Contact platform support.",
+        )
+    if "MEMBERSHIP_INACTIVE" in msg:
+        return AppError(
+            status_code=403,
+            code="MEMBERSHIP_INACTIVE",
+            message_ar="عضويتك في هذا المطعم غير نشطة.",
+            message_en="Your membership in this restaurant is inactive.",
+        )
+    if "ORA-20403" in msg or "FORBIDDEN" in msg:
+        return AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message_ar="ليست لديك الصلاحية الكافية لتنفيذ هذا الإجراء.",
+            message_en="You do not have permission to perform this action.",
         )
     if "ORA-20401" in msg or "UNAUTHORIZED" in msg or "SESSION_" in msg:
         return AppError(

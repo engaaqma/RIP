@@ -25,7 +25,7 @@ AS
         v_ms        NUMBER;
         v_ts_hex    VARCHAR2(12);
         v_rand_raw  RAW(16) := SYS_GUID();
-        v_rand_hex  VARCHAR2(32);
+        v_rand_hex  VARCHAR2(64);
         v_ver_nib   VARCHAR2(1) := '7';
         v_var_byte  NUMBER;
         v_var_hex   VARCHAR2(2);
@@ -40,7 +40,11 @@ AS
         v_ms := TRUNC(v_ms);
 
         v_ts_hex := LPAD(TO_CHAR(v_ms, 'FM0XXXXXXXXXXX'), 12, '0');
-        v_rand_hex := RAWTOHEX(v_rand_raw);
+        -- SYS_GUID() puts its incrementing uniqueness counter in leading bytes on Oracle Linux,
+        -- so hash all 16 bytes via SHA-256 to distribute entropy uniformly across rand_a/rand_b.
+        SELECT RAWTOHEX(STANDARD_HASH(v_rand_raw, 'SHA256'))
+        INTO v_rand_hex
+        FROM DUAL;
 
         -- Byte 8 (chars 17..18 of UUID): set top 2 bits to '10' (0x80..0xBF)
         v_var_byte := TO_NUMBER(SUBSTR(v_rand_hex, 17, 2), 'XX');
@@ -58,5 +62,13 @@ AS
 END pkg_ids;
 /
 
-REVOKE EXECUTE ON RIP_OWNER.pkg_ids FROM PUBLIC;
+DECLARE
+    e_not_granted EXCEPTION;
+    PRAGMA EXCEPTION_INIT(e_not_granted, -1927);
+BEGIN
+    EXECUTE IMMEDIATE 'REVOKE EXECUTE ON RIP_OWNER.pkg_ids FROM PUBLIC';
+EXCEPTION
+    WHEN e_not_granted THEN NULL;
+END;
+/
 GRANT EXECUTE ON RIP_OWNER.pkg_ids TO RIP_APP, RIP_APEX, RIP_ADMIN, RIP_JOBS;

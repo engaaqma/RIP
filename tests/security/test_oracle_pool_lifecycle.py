@@ -88,3 +88,46 @@ def test_ping_returns_false_when_uninitialized_or_broken() -> None:
     mock_pool.acquire.side_effect = RuntimeError("db down")
     manager._app_pool = mock_pool
     assert manager.ping() is False
+
+
+def test_map_oracle_ctx_error_distinguishes_all_codes() -> None:
+    from ai_service_fastapi.app.db.oracle_client import _map_oracle_ctx_error
+
+    assert (
+        _map_oracle_ctx_error(Exception("ORA-20403: ACCOUNT_SUSPENDED")).code == "ACCOUNT_SUSPENDED"
+    )  # type: ignore[arg-type]
+    assert (
+        _map_oracle_ctx_error(Exception("ORA-20403: MEMBERSHIP_INACTIVE")).code
+        == "MEMBERSHIP_INACTIVE"
+    )  # type: ignore[arg-type]
+    assert _map_oracle_ctx_error(Exception("ORA-20403: FORBIDDEN")).code == "FORBIDDEN"  # type: ignore[arg-type]
+    assert _map_oracle_ctx_error(Exception("ORA-20401: SESSION_REVOKED")).code == "UNAUTHORIZED"  # type: ignore[arg-type]
+    assert _map_oracle_ctx_error(Exception("ORA-20404: NOT_FOUND")).code == "NOT_FOUND"  # type: ignore[arg-type]
+    assert (
+        _map_oracle_ctx_error(Exception("ORA-12541: TNS no listener")).code
+        == "DATABASE_UNAVAILABLE"
+    )  # type: ignore[arg-type]
+
+
+def test_readyz_lazy_pool_init_fallback() -> None:
+    from fastapi.testclient import TestClient
+
+    from ai_service_fastapi.app.main import create_app
+    from ai_service_fastapi.app.services.rate_limiter import RedisSecurityStore
+
+    mock_redis = MagicMock()
+    mock_redis.ping.return_value = True
+    mock_pool = MagicMock()
+    mock_pool._app_pool = None
+    mock_pool.ping.side_effect = [False, True]
+    mock_pool.init_pools.return_value = None
+
+    app = create_app(
+        settings=Settings(oracle_app_password="secret-password-placeholder"),
+        oracle_pool=mock_pool,
+        redis_store=RedisSecurityStore(mock_redis),
+    )
+    res = TestClient(app).get("/readyz")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ready", "checks": {"oracle": "ok", "redis": "ok"}}
+    mock_pool.init_pools.assert_called_once()
