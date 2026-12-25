@@ -17,7 +17,7 @@ from ai_service_fastapi.app.config import Settings, get_settings
 from ai_service_fastapi.app.core.errors import AppError, ErrorEnvelope
 from ai_service_fastapi.app.core.logging import configure_logging, get_logger, request_id_ctx
 from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
-from ai_service_fastapi.app.routers import admin, auth, health, restaurant_security
+from ai_service_fastapi.app.routers import admin, auth, health, restaurant_security, sales_upload
 from ai_service_fastapi.app.services.rate_limiter import RedisSecurityStore
 
 logger = get_logger(__name__)
@@ -45,12 +45,15 @@ def create_app(
     oracle_pool: OraclePoolManager | None = None,
     redis_store: RedisSecurityStore | None = None,
     auth_repo: Any | None = None,
+    etl_repo: Any | None = None,
+    storage_backend: Any | None = None,
+    job_enqueuer: Any | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     app = FastAPI(
         title="Restaurant Intelligence Platform (RIP) API",
-        version="0.3.0",
-        description="Core Identity, Tenant Isolation, and Security Contract (Stages 1-3)",
+        version="0.4.0",
+        description="Identity, Tenant Isolation, Security, and Sales ETL API (Stages 1-4A)",
         lifespan=_lifespan,
     )
     app.state.settings = cfg
@@ -60,6 +63,12 @@ def create_app(
     )
     if auth_repo is not None:
         app.state.auth_repo = auth_repo
+    if etl_repo is not None:
+        app.state.etl_repo = etl_repo
+    if storage_backend is not None:
+        app.state.storage_backend = storage_backend
+    if job_enqueuer is not None:
+        app.state.job_enqueuer = job_enqueuer
 
     # Strict CORS allowlist (API-07, AUT-13: no APEX browser origin)
     origins = cfg.cors_origins_list()
@@ -132,6 +141,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(restaurant_security.router)
+    app.include_router(sales_upload.router)
 
     return app
 

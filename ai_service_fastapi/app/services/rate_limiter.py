@@ -119,7 +119,7 @@ class RedisSecurityStore:
             raw = self._redis.get(key)
             if raw is None:
                 return None
-            return json.loads(raw)  # type: ignore[no-any-return]
+            return json.loads(str(raw))  # type: ignore[no-any-return]
         except RedisError as exc:
             logger.error("redis_idempotency_fail_closed", scope=scope, error=str(exc))
             raise AppError(

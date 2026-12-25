@@ -19,6 +19,7 @@ In addition, `OPEN-02` requires deciding production server sizing once Stage 1 l
   - `infra-api` (FastAPI non-root multi-stage image, `INF-04`)
 
 ## Live Measured Usage vs. `mem_limit` (`docker stats --no-stream`)
+### Stage 1 Baseline (4 Services, 2026-12-25)
 | Service | `mem_limit` | Idle RAM (`Mem %`) | Idle CPU | Under Light Load RAM (`Mem %`) | Load CPU | PIDs |
 |---|---|---|---|---|---|---|
 | `rip-oracle` (`FREEPDB1`) | `4g` (`4096 MiB`) | `2.032 GiB` (`50.80%`) | `4.05%` | `2.101 GiB` (`52.52%`) | `3.58%` | `96–98` |
@@ -27,10 +28,20 @@ In addition, `OPEN-02` requires deciding production server sizing once Stage 1 l
 | `rip-redis` (`127.0.0.1:6379`) | `256m` | `4.535 MiB` (`1.77%`) | `3.92%` | `5.242 MiB` (`2.05%`) | `0.72%` | `6–7` |
 | **Total** | **`6.25 GiB`** | **`~2.94 GiB`** | — | **`~3.02 GiB`** | — | — |
 
+### Stage 4A Measurement (5 Services incl. `rip-worker`, 2026-12-25)
+| Service | `mem_limit` | Measured RAM (`Mem %`) | CPU | PIDs |
+|---|---|---|---|---|
+| `rip-oracle` (`FREEPDB1`) | `4g` | `2.444 GiB` (`61.11%`) | `3.86%` | `101` |
+| `rip-ords-apex` (:8181→8080) | `1536m` | `704.6 MiB` (`45.87%`) | `0.11%` | `53` |
+| `rip-fastapi` (:8001) | `512m` | `62.75 MiB` (`12.26%`) | `0.25%` | `5` |
+| `rip-worker` (Arq) | `512m` | `47.95 MiB` (`9.37%`) | `0.20%` | `4` |
+| `rip-redis` (`127.0.0.1:6379`) | `256m` | `20.91 MiB` (`8.17%`) | `0.74%` | `7` |
+| **Total** | **`6.75 GiB` (`42.7%`)** | **`~3.26 GiB` (`20.6%`)** | — | — |
+
 ## Headroom Evaluation (`INF-05`)
-- Sum of configured `mem_limit`: `6.25 GiB` = **`39.6%`** of `15.79 GiB` host RAM, preserving **`60.4%` (`9.54 GiB`)** headroom (comfortably exceeds the `>= 20%` requirement).
-- Measured peak under light load (Stages 1–3 test suite + live Oracle/Redis requests): **`~3.02 GiB`** (`19.1%` of host RAM).
-- `mem_limit` values in `infra/docker-compose.yml` are kept as-is (`4g`, `1536m`, `256m`, `512m`) for Stages 1–3; `api` and `worker` will be re-measured in Stages 4–6 once Pandas/NumPy/Scikit-learn are added.
+- Sum of configured `mem_limit` (5 services including `worker`): `6.75 GiB` = **`42.7%`** of `15.79 GiB` host RAM, preserving **`57.3%` (`9.04 GiB`)** headroom (comfortably exceeds the `>= 20%` requirement).
+- Measured peak after Stage 4A live E2E test suite: **`~3.26 GiB`** (`20.6%` of host RAM).
+- `mem_limit` values in `infra/docker-compose.yml` remain `4g`, `1536m`, `256m`, `512m` (`api`), and `512m` (`worker`). `api` and `worker` will be re-measured in Stages 5–6 once Pandas/NumPy/Scikit-learn are added.
 
 ## Local Compose Fixes Preserved (Documented in `README.md`)
 1. `oracle` healthcheck: `["CMD", "/opt/oracle/checkDBStatus.sh"]`.

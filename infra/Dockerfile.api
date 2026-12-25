@@ -29,8 +29,9 @@ WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
 COPY ai_service_fastapi /app/ai_service_fastapi
+COPY sample_data/standard_template.xlsx /app/sample_data/standard_template.xlsx
 
-RUN chown -R ripuser:ripuser /app
+RUN mkdir -p /app/storage/uploads && chown -R ripuser:ripuser /app
 
 USER ripuser
 

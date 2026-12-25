@@ -26,7 +26,7 @@ from ai_service_fastapi.app.services.rate_limiter import RedisSecurityStore
 
 
 def _uniq(prefix: str) -> str:
-    return f"{prefix}-{uuid7().hex[:10]}"
+    return f"{prefix}-{uuid7().hex}"
 
 
 class _BrokenRedis:

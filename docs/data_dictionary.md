@@ -40,3 +40,11 @@
 | `audit_logs` | تدقيق إدراج فقط (`v_audit_logs` / `v_admin_audit_logs`، `DB-05`, `SEC-03`) | سجل الأحداث الأمنية والتشغيلية (بلا تعديل أو حذف، محمي بـ `trg_audit_logs_immutable`) | `restaurant_id`, `actor_user_id`, `event_type`, `target_type`, `target_id`, `metadata_json`, `request_id` |
 | `notifications` | مستأجر (`v_notifications`) | الإشعارات داخل التطبيق (`ARC-07`, `UX-06`) | `restaurant_id`, `user_id`, `category`, `title_ar`, `body_ar`, `read_at` |
 | `integration_clients` | مستأجر (`v_integration_clients`) | مفاتيح التكامل الخارجية (`AUT-15`) | `restaurant_id`, `name`, `key_prefix`, `key_hash`, `scopes_json`, `revoked_at` |
+
+## المرحلة 4A.1 — جداول بيانات الرفع وجودة البيانات (3 جداول — بلا صفوف خام `DB-14`)
+
+| الجدول | النطاق | الوصف | الأعمدة الحرجة |
+|---|---|---|---|
+| `uploaded_files` | مستأجر (`v_uploaded_files`) | بيانات الملفات المرفوعة دون تخزين المحتوى الخام (`DB-14`, `ETL-10/14`) | `restaurant_id`, `dataset_type`, `file_ext` (`xlsx`/`csv`), `sha256_hash` (فريد لكل مطعم غير محذوف), `storage_key`, `header_fingerprint`, `expires_at` (+30 يوماً), `purged_at` |
+| `ingestion_jobs` | مستأجر (`v_ingestion_jobs`) | تتبّع مهام المعالجة وآلة الحالات ومؤشرات التوقف والاستئناف و`Feature Gating` (`ETL-15/16`) | `restaurant_id`, `uploaded_file_id`, `column_mapping_id`, `status` (`uploaded/parsing/awaiting_mapping/validating/loading/completed/failed/cancelled`), `last_checkpoint_row`, `chunk_size`, `cancel_requested`, `detected_headers_json`, `feature_gating_json` |
+| `data_quality_issues` | مستأجر (`v_data_quality_issues`) | أخطاء وملاحظات جودة البيانات ومرجع إعادة معالجة صفوف `MISSING_FX_RATE` (`ETL-09/11`) | `restaurant_id`, `ingestion_job_id`, `row_number`, `issue_code`, `severity`, `message_ar`, `message_en`, `resolution_status`, `missing_currency`, `effective_date`, `reprocess_ref` |

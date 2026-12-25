@@ -76,6 +76,15 @@ MIGRATIONS: list[MigrationStep] = [
         description="Stage 3 pkg_auth identity, session rotation, and integration verification",
         sql_path=PLSQL_DIR / "pkg_auth.sql",
     ),
+    MigrationStep(
+        version="010_stage4a_etl_tables",
+        description=(
+            "Stage 4A.1 uploaded_files, ingestion_jobs, data_quality_issues, "
+            "secured views, and least-privilege grants"
+        ),
+        sql_path=SCHEMA_DIR / "04_stage4a_etl_tables.sql",
+        rollback_path=ROLLBACK_DIR / "04_stage4a_etl_tables_rollback.sql",
+    ),
 ]
 
 

@@ -6,9 +6,12 @@ pydantic-settings==2.16.4
 PyJWT==2.15.1
 argon2-cffi==25.1.0
 oracledb==26.2.0
-redis==8.2.1
+redis==5.3.1
 structlog==26.1.0
 python-dotenv==1.2.4
 openpyxl==3.1.5
+rapidfuzz==4.0.1
+arq==0.28.0
+python-multipart==0.0.37
 httpx==0.29.0
 tzdata==2026.6

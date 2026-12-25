@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Restaurant Intelligence Platform (RIP) API",
-    "description": "Core Identity, Tenant Isolation, and Security Contract (Stages 1-3)",
-    "version": "0.3.0"
+    "description": "Identity, Tenant Isolation, Security, and Sales ETL API (Stages 1-4A)",
+    "version": "0.4.0"
   },
   "paths": {
     "/healthz": {
@@ -1120,6 +1120,629 @@
           }
         }
       }
+    },
+    "/api/v1/upload/template": {
+      "get": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Download Standard Template",
+        "description": "Download the canonical Excel template (ETL-17).",
+        "operationId": "download_standard_template_api_v1_upload_template_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload": {
+      "post": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Upload Sales File",
+        "description": "Validate, store, detect headers/mappings, and return 10-row preview (ETL-01..14).",
+        "operationId": "upload_sales_file_api_v1_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_sales_file_api_v1_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSalesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/{job_id}/confirm-mapping": {
+      "post": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Confirm Mapping And Enqueue",
+        "description": "Confirm/adjust column mapping, optionally save profile, and enqueue Arq job.",
+        "operationId": "confirm_mapping_and_enqueue_api_v1_upload__job_id__confirm_mapping_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmMappingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Get Job Status",
+        "description": "Poll ingestion job progress, issues, and feature gating (API-11).",
+        "operationId": "get_job_status_api_v1_upload_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "include_issues",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Issues"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionJobStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Cancel Job",
+        "description": "Request clean job cancellation at the next chunk boundary (ETL-15).",
+        "operationId": "cancel_job_api_v1_upload_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/jobs/{job_id}/resume": {
+      "post": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Resume Job",
+        "description": "Resume a failed or interrupted ingestion job from its last checkpoint (ETL-15).",
+        "operationId": "resume_job_api_v1_upload_jobs__job_id__resume_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/jobs/{job_id}/reprocess-fx": {
+      "post": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Reprocess Missing Fx",
+        "description": "Trigger background reprocessing of held MISSING_FX_RATE rows without re-upload (ETL-11).",
+        "operationId": "reprocess_missing_fx_api_v1_upload_jobs__job_id__reprocess_fx_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/mappings": {
+      "get": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "List Saved Mappings",
+        "description": "List saved column mapping profiles for the active restaurant (ETL-07).",
+        "operationId": "list_saved_mappings_api_v1_upload_mappings_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedMappingResponse"
+                  },
+                  "title": "Response List Saved Mappings Api V1 Upload Mappings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/mappings/{mapping_id}/export": {
+      "get": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Export Saved Mapping",
+        "description": "Export a saved mapping profile as portable JSON (ETL-07).",
+        "operationId": "export_saved_mapping_api_v1_upload_mappings__mapping_id__export_get",
+        "parameters": [
+          {
+            "name": "mapping_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mapping Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upload/mappings/import": {
+      "post": {
+        "tags": [
+          "sales-upload-etl"
+        ],
+        "summary": "Import Saved Mapping",
+        "description": "Import a mapping profile JSON into the active restaurant (ETL-07).",
+        "operationId": "import_saved_mapping_api_v1_upload_mappings_import_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportMappingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedMappingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1199,6 +1822,44 @@
           "created_at"
         ],
         "title": "AuditLogItem"
+      },
+      "Body_upload_sales_file_api_v1_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "sheet_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Name"
+          },
+          "header_row_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Row Index"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_sales_file_api_v1_upload_post"
       },
       "BranchCreateRequest": {
         "properties": {
@@ -1289,6 +1950,114 @@
           "new_password"
         ],
         "title": "ChangePasswordRequest"
+      },
+      "ColumnMappingCandidate": {
+        "properties": {
+          "source_column": {
+            "type": "string",
+            "title": "Source Column"
+          },
+          "source_index": {
+            "type": "integer",
+            "title": "Source Index"
+          },
+          "canonical_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Field"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "match_method": {
+            "type": "string",
+            "title": "Match Method"
+          },
+          "detected_type": {
+            "type": "string",
+            "title": "Detected Type",
+            "default": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "mapped",
+              "unmapped"
+            ],
+            "title": "Status",
+            "default": "unmapped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_column",
+          "source_index",
+          "confidence",
+          "match_method"
+        ],
+        "title": "ColumnMappingCandidate",
+        "description": "Auto-detected mapping result for a single source header (ETL-01, ETL-02)."
+      },
+      "ConfirmMappingRequest": {
+        "properties": {
+          "mappings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Mappings"
+          },
+          "date_order_hint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "DMY",
+                  "MDY",
+                  "ISO"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Order Hint"
+          },
+          "save_profile_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Profile Name"
+          },
+          "is_default_profile": {
+            "type": "boolean",
+            "title": "Is Default Profile",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "mappings"
+        ],
+        "title": "ConfirmMappingRequest",
+        "description": "User-confirmed column mapping triggering background Arq processing."
       },
       "CreateRestaurantRequest": {
         "properties": {
@@ -1389,6 +2158,58 @@
         ],
         "title": "CreateRestaurantResponse"
       },
+      "FeatureGatingItem": {
+        "properties": {
+          "feature": {
+            "type": "string",
+            "title": "Feature"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "message_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Ar"
+          },
+          "message_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "feature",
+          "available"
+        ],
+        "title": "FeatureGatingItem",
+        "description": "Graceful feature availability descriptor (ETL-16)."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1401,6 +2222,191 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "ImportMappingRequest": {
+        "properties": {
+          "profile_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Profile Name"
+          },
+          "dataset_type": {
+            "type": "string",
+            "const": "sales",
+            "title": "Dataset Type",
+            "default": "sales"
+          },
+          "header_fingerprint": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 16,
+            "title": "Header Fingerprint"
+          },
+          "mappings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Mappings"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile_name",
+          "header_fingerprint",
+          "mappings"
+        ],
+        "title": "ImportMappingRequest",
+        "description": "Import an exported MappingProfile JSON into column_mappings (ETL-07)."
+      },
+      "IngestionJobStatusResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "uploaded_file_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Uploaded File Id"
+          },
+          "dataset_type": {
+            "type": "string",
+            "title": "Dataset Type"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total_rows": {
+            "type": "integer",
+            "title": "Total Rows"
+          },
+          "processed_rows": {
+            "type": "integer",
+            "title": "Processed Rows"
+          },
+          "inserted_rows": {
+            "type": "integer",
+            "title": "Inserted Rows"
+          },
+          "skipped_duplicate_rows": {
+            "type": "integer",
+            "title": "Skipped Duplicate Rows"
+          },
+          "rejected_rows": {
+            "type": "integer",
+            "title": "Rejected Rows"
+          },
+          "blocked_fx_rows": {
+            "type": "integer",
+            "title": "Blocked Fx Rows"
+          },
+          "last_checkpoint_row": {
+            "type": "integer",
+            "title": "Last Checkpoint Row"
+          },
+          "cancel_requested": {
+            "type": "boolean",
+            "title": "Cancel Requested"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message Ar"
+          },
+          "error_message_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message En"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "feature_gating": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureGatingItem"
+            },
+            "type": "array",
+            "title": "Feature Gating"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/JobIssueItem"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "uploaded_file_id",
+          "dataset_type",
+          "status",
+          "total_rows",
+          "processed_rows",
+          "inserted_rows",
+          "skipped_duplicate_rows",
+          "rejected_rows",
+          "blocked_fx_rows",
+          "last_checkpoint_row",
+          "cancel_requested"
+        ],
+        "title": "IngestionJobStatusResponse",
+        "description": "Polling response for ETL job progress, issues, and feature gating (API-11, ETL-16)."
       },
       "IntegrationKeyCreateRequest": {
         "properties": {
@@ -1547,6 +2553,139 @@
           "is_active"
         ],
         "title": "IntegrationKeySummary"
+      },
+      "JobEnqueueResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "arq_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arq Job Id"
+          },
+          "saved_profile_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Profile Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "JobEnqueueResponse",
+        "description": "Acknowledgement returned when a job is queued onto Arq."
+      },
+      "JobIssueItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "row_number": {
+            "type": "integer",
+            "title": "Row Number"
+          },
+          "column_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Name"
+          },
+          "issue_code": {
+            "type": "string",
+            "title": "Issue Code"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "message_ar": {
+            "type": "string",
+            "title": "Message Ar"
+          },
+          "message_en": {
+            "type": "string",
+            "title": "Message En"
+          },
+          "resolution_status": {
+            "type": "string",
+            "title": "Resolution Status"
+          },
+          "missing_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Currency"
+          },
+          "effective_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Date"
+          },
+          "reprocess_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reprocess Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "row_number",
+          "issue_code",
+          "severity",
+          "message_ar",
+          "message_en",
+          "resolution_status"
+        ],
+        "title": "JobIssueItem",
+        "description": "Serialized row from data_quality_issues."
       },
       "LoginRequest": {
         "properties": {
@@ -1754,6 +2893,49 @@
         ],
         "title": "RefreshRequest"
       },
+      "SavedMappingResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "dataset_type": {
+            "type": "string",
+            "title": "Dataset Type"
+          },
+          "profile_name": {
+            "type": "string",
+            "title": "Profile Name"
+          },
+          "header_fingerprint": {
+            "type": "string",
+            "title": "Header Fingerprint"
+          },
+          "mappings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Mappings"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "dataset_type",
+          "profile_name",
+          "header_fingerprint",
+          "mappings",
+          "is_default"
+        ],
+        "title": "SavedMappingResponse",
+        "description": "Saved column_mappings profile summary for the active restaurant."
+      },
       "SuspendResponse": {
         "properties": {
           "status": {
@@ -1857,6 +3039,177 @@
           "expires_in"
         ],
         "title": "TokenPairResponse"
+      },
+      "UploadSalesResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "File Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "sanitized_filename": {
+            "type": "string",
+            "title": "Sanitized Filename"
+          },
+          "file_ext": {
+            "type": "string",
+            "enum": [
+              "xlsx",
+              "csv"
+            ],
+            "title": "File Ext"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "sha256_hash": {
+            "type": "string",
+            "title": "Sha256 Hash"
+          },
+          "sheet_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Name"
+          },
+          "available_sheets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Sheets"
+          },
+          "detected_encoding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected Encoding"
+          },
+          "detected_delimiter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected Delimiter"
+          },
+          "header_row_index": {
+            "type": "integer",
+            "title": "Header Row Index"
+          },
+          "header_fingerprint": {
+            "type": "string",
+            "title": "Header Fingerprint"
+          },
+          "detected_date_order": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected Date Order"
+          },
+          "needs_date_clarification": {
+            "type": "boolean",
+            "title": "Needs Date Clarification",
+            "default": false
+          },
+          "matched_profile_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Profile Id"
+          },
+          "matched_profile_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Profile Name"
+          },
+          "suggested_mappings": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnMappingCandidate"
+            },
+            "type": "array",
+            "title": "Suggested Mappings"
+          },
+          "preview_rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Preview Rows"
+          },
+          "feature_gating": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureGatingItem"
+            },
+            "type": "array",
+            "title": "Feature Gating"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "file_id",
+          "status",
+          "sanitized_filename",
+          "file_ext",
+          "size_bytes",
+          "sha256_hash",
+          "header_row_index",
+          "header_fingerprint",
+          "suggested_mappings",
+          "preview_rows",
+          "feature_gating"
+        ],
+        "title": "UploadSalesResponse",
+        "description": "Returned after validating & storing a sales file prior to mapping confirmation."
       },
       "ValidationError": {
         "properties": {

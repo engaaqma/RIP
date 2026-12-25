@@ -21,7 +21,7 @@
 | الحساب | الكائنات المسموحة فقط | الممنوعات الصريحة |
 |---|---|---|
 | `RIP_OWNER` | مالك الجداول والـ Views والـ Packages والهجرة | لا يُستخدم وقت تشغيل التطبيق |
-| `RIP_APP` | `DML (SELECT/INSERT/UPDATE)` على `v_*` المؤمَّنة، و`EXECUTE` على `pkg_ctx`, `pkg_ids` (+ حزم المرحلة 3) | لا `GRANT` على الجداول الأساسية، لا `DELETE` فيزيائي، لا DDL |
-| `RIP_APEX` | نفس `RIP_APP` لتطبيق المطعم في APEX | نفس قيود `RIP_APP` |
-| `RIP_ADMIN` | `v_admin_restaurants`, `v_admin_exchange_rates`, `v_admin_users`, `v_admin_audit_logs`, `pkg_ids`, `pkg_platform` | **ممنوع نهائياً** أي وصول لـ `sales_unified`, `inventory`, `expenses`, `purchase_invoices`, أو `v_*` التجارية |
-| `RIP_JOBS` | `v_*` المؤمَّنة، `pkg_ctx`, `pkg_ids`, `pkg_platform`, `pkg_inventory_alerts` | لا يُستخدم لطلبات المستخدمين |
+| `RIP_APP` | `DML (SELECT/INSERT/UPDATE)` على `v_*` المؤمَّنة، و`EXECUTE` على `pkg_ctx`, `pkg_ids`, `pkg_auth`؛ وتشمل `4A.1`: `v_uploaded_files`, `v_ingestion_jobs`, `v_data_quality_issues` | لا `GRANT` على الجداول الأساسية، لا `DELETE` فيزيائي، لا DDL |
+| `RIP_APEX` | نفس `RIP_APP` للمراحل 2–3 لتطبيق المطعم في APEX *(بلا وصول مباشر لجداول/Views المرحلة `4A.1`)* | نفس قيود `RIP_APP` |
+| `RIP_ADMIN` | `v_admin_restaurants`, `v_admin_exchange_rates`, `v_admin_users`, `v_admin_audit_logs`, `pkg_ids`, `pkg_platform` | **ممنوع نهائياً** أي وصول لـ `sales_unified`, `inventory`, `expenses`, `purchase_invoices`, `uploaded_files`, `ingestion_jobs`, `data_quality_issues`, أو أي `v_*` تجارية/ETL |
+| `RIP_JOBS` | `v_*` المؤمَّنة (بما فيها `4A.1`: `v_uploaded_files`, `v_ingestion_jobs`, `v_data_quality_issues`)، `pkg_ctx`, `pkg_ids`, `pkg_platform`, `pkg_inventory_alerts` | لا يُستخدم لطلبات المستخدمين |

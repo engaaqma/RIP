@@ -57,6 +57,20 @@ class Settings(BaseSettings):
     lockout_base_seconds: int = 60
     lockout_max_seconds: int = 3600
 
+    # Stage 4A Upload & Sales ETL Limits (ETL-02, ETL-14, DB-09, DB-14)
+    upload_storage_dir: str = "storage/uploads"
+    upload_max_bytes: int = 20 * 1024 * 1024
+    upload_max_rows: int = 100_000
+    upload_max_xlsx_uncompressed_bytes: int = 100 * 1024 * 1024
+    upload_max_xlsx_compression_ratio: int = 100
+    upload_max_xlsx_entries: int = 2000
+    upload_retention_days: int = 30
+    etl_mapping_confidence_threshold: float = 0.6
+    etl_extra_data_max_bytes: int = 8192
+    default_timezone: str = "Asia/Aden"
+    default_currency: str = "YER"
+    default_cutoff_hour: int = 4
+
     @field_validator("jwt_secret_v1")
     @classmethod
     def validate_jwt_secret_length(cls, v: str) -> str:

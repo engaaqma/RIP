@@ -92,6 +92,8 @@ services:
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
     ports:
       - "${API_PORT:-8001}:8001"
+    volumes:
+      - upload_data:/app/storage/uploads
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=3)\""]
       interval: 15s
@@ -101,10 +103,33 @@ services:
     networks:
       - rip_internal
 
+  worker:
+    image: infra-api
+    container_name: rip-worker
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      oracle:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      ORACLE_DSN: "oracle:1521/FREEPDB1"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      UPLOAD_STORAGE_DIR: "/app/storage/uploads"
+    volumes:
+      - upload_data:/app/storage/uploads
+    command: ["arq", "ai_service_fastapi.app.workers.sales_etl_worker.WorkerSettings"]
+    networks:
+      - rip_internal
+
 volumes:
   oracle_data:
   ords_config:
   redis_data:
+  upload_data:
 
 networks:
   rip_internal:

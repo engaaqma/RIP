@@ -101,7 +101,7 @@ def test_uuid7_format_and_raw16_roundtrip() -> None:
 
 
 def test_migrations_manifest_and_script_splitter() -> None:
-    assert len(MIGRATIONS) == 9
+    assert len(MIGRATIONS) == 10
     for step in MIGRATIONS:
         assert step.sql_path.exists(), f"Missing migration {step.sql_path}"
         checksum = compute_checksum(step.sql_path)
