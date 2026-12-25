@@ -1,0 +1,133 @@
+"""FastAPI application entrypoint, security headers, request_id, and error handlers."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Any
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from redis import Redis
+
+from ai_service_fastapi.app.config import Settings, get_settings
+from ai_service_fastapi.app.core.errors import AppError, ErrorEnvelope
+from ai_service_fastapi.app.core.logging import configure_logging, get_logger, request_id_ctx
+from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
+from ai_service_fastapi.app.routers import admin, auth, health, restaurant_security
+from ai_service_fastapi.app.services.rate_limiter import RedisSecurityStore
+
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    settings: Settings = app.state.settings
+    configure_logging(settings.log_level)
+    yield
+    oracle_pool: OraclePoolManager | None = getattr(app.state, "oracle_pool", None)
+    if oracle_pool is not None:
+        oracle_pool.close()
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    oracle_pool: OraclePoolManager | None = None,
+    redis_store: RedisSecurityStore | None = None,
+    auth_repo: Any | None = None,
+) -> FastAPI:
+    cfg = settings or get_settings()
+    app = FastAPI(
+        title="Restaurant Intelligence Platform (RIP) API",
+        version="0.3.0",
+        description="Core Identity, Tenant Isolation, and Security Contract (Stages 1-3)",
+        lifespan=_lifespan,
+    )
+    app.state.settings = cfg
+    app.state.oracle_pool = oracle_pool or OraclePoolManager(cfg)
+    app.state.redis_store = redis_store or RedisSecurityStore(
+        Redis.from_url(cfg.redis_url, decode_responses=True, socket_timeout=2.0)
+    )
+    if auth_repo is not None:
+        app.state.auth_repo = auth_repo
+
+    # Strict CORS allowlist (API-07, AUT-13: no APEX browser origin)
+    origins = cfg.cors_origins_list()
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+        )
+
+    @app.middleware("http")
+    async def request_context_and_security_headers(request: Request, call_next: Any) -> Any:
+        req_id = request.headers.get("X-Request-ID") or str(uuid4())
+        token = request_id_ctx.set(req_id)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+            if request.url.scheme == "https" or request.headers.get("X-Forwarded-Proto") == "https":
+                response.headers["Strict-Transport-Security"] = (
+                    "max-age=31536000; includeSubDomains"
+                )
+            return response
+        finally:
+            request_id_ctx.reset(token)
+
+    @app.exception_handler(AppError)
+    async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
+        envelope = ErrorEnvelope(
+            code=exc.code,
+            message=exc.formatted_message(),
+            request_id=request_id_ctx.get(),
+            details=exc.details,
+        )
+        return JSONResponse(status_code=exc.status_code, content=envelope.model_dump())
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        envelope = ErrorEnvelope(
+            code="VALIDATION_ERROR",
+            message=(
+                "البيانات المدخلة غير مكتملة أو بصيغة غير صحيحة. راجع الحقول المطلوبة. "
+                "| Invalid request input."
+            ),
+            request_id=request_id_ctx.get(),
+            details={"errors": exc.errors()},
+        )
+        return JSONResponse(status_code=422, content=envelope.model_dump())
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+        # SEC-09: never expose internal SQL, paths, or stack traces to callers
+        logger.error("unhandled_exception", error_type=type(exc).__name__)
+        envelope = ErrorEnvelope(
+            code="INTERNAL_ERROR",
+            message=(
+                "حدث خطأ غير متوقع في الخادم. حاول مجدداً أو تواصل مع الدعم. "
+                "| Unexpected internal error."
+            ),
+            request_id=request_id_ctx.get(),
+        )
+        return JSONResponse(status_code=500, content=envelope.model_dump())
+
+    app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(admin.router)
+    app.include_router(restaurant_security.router)
+
+    return app
+
+
+app = create_app()

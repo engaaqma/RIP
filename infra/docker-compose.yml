@@ -1,0 +1,110 @@
+services:
+  oracle:
+    image: container-registry.oracle.com/database/free:latest
+    container_name: rip-oracle
+    restart: unless-stopped
+    mem_limit: 4g
+    environment:
+      ORACLE_PWD: ${ORACLE_SYS_PASSWORD:?ORACLE_SYS_PASSWORD is required}
+      ORACLE_CHARACTERSET: AL32UTF8
+    ports:
+      - "1521:1521"
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+      - ./oracle_init:/opt/oracle/scripts/setup:ro
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 30s
+      timeout: 15s
+      retries: 10
+      start_period: 120s
+    networks:
+      - rip_internal
+
+  ords:
+    image: container-registry.oracle.com/database/ords:latest
+    container_name: rip-ords-apex
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on:
+      oracle:
+        condition: service_healthy
+    environment:
+      CONN_STRING: "sys/${ORACLE_SYS_PASSWORD}@oracle:1521/FREEPDB1"
+      ORACLE_PWD: ${ORACLE_SYS_PASSWORD}
+    ports:
+      - "${ORDS_PORT:-8080}:8080"
+    volumes:
+      - ords_config:/etc/ords/config
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ords/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    networks:
+      - rip_internal
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: rip-redis
+    restart: unless-stopped
+    mem_limit: 256m
+    command:
+      - "redis-server"
+      - "--requirepass"
+      - "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
+      - "--maxmemory"
+      - "192mb"
+      - "--maxmemory-policy"
+      - "noeviction"
+      - "--appendonly"
+      - "yes"
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - rip_internal
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    container_name: rip-fastapi
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      oracle:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      ORACLE_DSN: "oracle:1521/FREEPDB1"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+    ports:
+      - "${API_PORT:-8001}:8001"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - rip_internal
+
+volumes:
+  oracle_data:
+  ords_config:
+  redis_data:
+
+networks:
+  rip_internal:
+    driver: bridge

@@ -1,0 +1,39 @@
+# Multi-stage non-root image for FastAPI service (INF-04)
+FROM python:3.12-slim-bookworm AS builder
+
+WORKDIR /build
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY ai_service_fastapi/requirements.txt /build/requirements.txt
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir -r /build/requirements.txt
+
+
+FROM python:3.12-slim-bookworm AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    PYTHONPATH="/app"
+
+RUN groupadd --gid 10001 ripuser \
+    && useradd --uid 10001 --gid ripuser --shell /bin/false --create-home ripuser
+
+WORKDIR /app
+
+COPY --from=builder /opt/venv /opt/venv
+COPY ai_service_fastapi /app/ai_service_fastapi
+
+RUN chown -R ripuser:ripuser /app
+
+USER ripuser
+
+EXPOSE 8001
+
+CMD ["uvicorn", "ai_service_fastapi.app.main:app", "--host", "0.0.0.0", "--port", "8001"]

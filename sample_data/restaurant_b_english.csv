@@ -1,0 +1,6 @@
+﻿order_date,order_time,product,category_name,qty,unit_price,net_total,unit_cost,branch_name,stock_on_hand
+2026-12-01,12:30,Chicken Shawarma,Sandwiches,3,1500,4500,750,Main Branch,42
+2026-12-01,13:05,Beef Burger,Burgers,2,2500,5000,1300,Main Branch,20
+2026-12-01,19:40,Mango Juice,Beverages,4,800,3200,300,Downtown Branch,60
+2026-12-02,02:15,Spicy Fries,Sides,3,900,2700,350,Downtown Branch,15
+2026-12-02,15:10,Grilled Kebab,Main Course,2,4000,8000,2200,Main Branch,9

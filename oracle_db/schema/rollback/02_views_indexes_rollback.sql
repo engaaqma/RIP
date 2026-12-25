@@ -1,0 +1,20 @@
+-- Rollback script for 02_views_indexes.sql (COD-09)
+WHENEVER SQLERROR CONTINUE
+DROP VIEW RIP_OWNER.v_admin_exchange_rates;
+DROP VIEW RIP_OWNER.v_admin_restaurants;
+DROP VIEW RIP_OWNER.v_restaurants_self;
+DROP VIEW RIP_OWNER.v_tenant_exchange_rates;
+DROP VIEW RIP_OWNER.v_exchange_rates;
+DROP VIEW RIP_OWNER.v_inventory_movements;
+DROP VIEW RIP_OWNER.v_purchase_invoice_items;
+DROP VIEW RIP_OWNER.v_purchase_invoices;
+DROP VIEW RIP_OWNER.v_product_costs;
+DROP VIEW RIP_OWNER.v_ai_offers;
+DROP VIEW RIP_OWNER.v_employees;
+DROP VIEW RIP_OWNER.v_expenses;
+DROP VIEW RIP_OWNER.v_inventory;
+DROP VIEW RIP_OWNER.v_sales_unified;
+DROP VIEW RIP_OWNER.v_product_aliases;
+DROP VIEW RIP_OWNER.v_products;
+DROP VIEW RIP_OWNER.v_column_mappings;
+DROP CONTEXT RIP_CTX;
