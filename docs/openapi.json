@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Restaurant Intelligence Platform (RIP) API",
-    "description": "Identity, Tenant Isolation, Security, and Sales ETL API (Stages 1-4A)",
-    "version": "0.4.0"
+    "description": "Identity, Tenant Isolation, ETL Pipeline, Analytics, ML & Smart Offers (Stages 1-6)",
+    "version": "0.6.0"
   },
   "paths": {
     "/healthz": {
@@ -1124,10 +1124,10 @@
     "/api/v1/upload/template": {
       "get": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
         "summary": "Download Standard Template",
-        "description": "Download the canonical Excel template (ETL-17).",
+        "description": "Download standard_template.xlsx (ETL-17).",
         "operationId": "download_standard_template_api_v1_upload_template_get",
         "parameters": [
           {
@@ -1172,12 +1172,44 @@
     "/api/v1/upload": {
       "post": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
-        "summary": "Upload Sales File",
-        "description": "Validate, store, detect headers/mappings, and return 10-row preview (ETL-01..14).",
-        "operationId": "upload_sales_file_api_v1_upload_post",
+        "summary": "Upload Dataset File",
+        "description": "Upload .xlsx/.csv file, inspect headers, detect mappings & 10-row preview (ETL-01..17).",
+        "operationId": "upload_dataset_file_api_v1_upload_post",
         "parameters": [
+          {
+            "name": "dataset_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "sales",
+                "inventory",
+                "expenses",
+                "purchases"
+              ],
+              "type": "string",
+              "default": "sales",
+              "title": "Dataset Type"
+            }
+          },
+          {
+            "name": "sheet_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sheet Name"
+            }
+          },
           {
             "name": "authorization",
             "in": "header",
@@ -1200,7 +1232,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_upload_sales_file_api_v1_upload_post"
+                "$ref": "#/components/schemas/Body_upload_dataset_file_api_v1_upload_post"
               }
             }
           }
@@ -1211,7 +1243,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSalesResponse"
+                  "$ref": "#/components/schemas/UploadInitResponse"
                 }
               }
             }
@@ -1229,14 +1261,14 @@
         }
       }
     },
-    "/api/v1/upload/{job_id}/confirm-mapping": {
+    "/api/v1/upload/jobs/{job_id}/confirm-mapping": {
       "post": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
         "summary": "Confirm Mapping And Enqueue",
-        "description": "Confirm/adjust column mapping, optionally save profile, and enqueue Arq job.",
-        "operationId": "confirm_mapping_and_enqueue_api_v1_upload__job_id__confirm_mapping_post",
+        "description": "Confirm column mapping, persist profile, and enqueue Arq worker (ETL-07, ETL-15).",
+        "operationId": "confirm_mapping_and_enqueue_api_v1_upload_jobs__job_id__confirm_mapping_post",
         "parameters": [
           {
             "name": "job_id",
@@ -1281,7 +1313,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                  "$ref": "#/components/schemas/IngestionJobStatusResponse"
                 }
               }
             }
@@ -1302,11 +1334,11 @@
     "/api/v1/upload/jobs/{job_id}": {
       "get": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
-        "summary": "Get Job Status",
-        "description": "Poll ingestion job progress, issues, and feature gating (API-11).",
-        "operationId": "get_job_status_api_v1_upload_jobs__job_id__get",
+        "summary": "Get Ingestion Job Status",
+        "description": "Poll ingestion job progress (API-11).",
+        "operationId": "get_ingestion_job_status_api_v1_upload_jobs__job_id__get",
         "parameters": [
           {
             "name": "job_id",
@@ -1316,16 +1348,6 @@
               "type": "string",
               "format": "uuid",
               "title": "Job Id"
-            }
-          },
-          {
-            "name": "include_issues",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": true,
-              "title": "Include Issues"
             }
           },
           {
@@ -1372,11 +1394,11 @@
     "/api/v1/upload/jobs/{job_id}/cancel": {
       "post": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
-        "summary": "Cancel Job",
-        "description": "Request clean job cancellation at the next chunk boundary (ETL-15).",
-        "operationId": "cancel_job_api_v1_upload_jobs__job_id__cancel_post",
+        "summary": "Cancel Ingestion Job",
+        "description": "Request graceful chunk-boundary cancellation (ETL-15).",
+        "operationId": "cancel_ingestion_job_api_v1_upload_jobs__job_id__cancel_post",
         "parameters": [
           {
             "name": "job_id",
@@ -1411,7 +1433,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Cancel Ingestion Job Api V1 Upload Jobs  Job Id  Cancel Post"
                 }
               }
             }
@@ -1429,14 +1455,13 @@
         }
       }
     },
-    "/api/v1/upload/jobs/{job_id}/resume": {
-      "post": {
+    "/api/v1/upload/jobs/{job_id}/issues": {
+      "get": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
-        "summary": "Resume Job",
-        "description": "Resume a failed or interrupted ingestion job from its last checkpoint (ETL-15).",
-        "operationId": "resume_job_api_v1_upload_jobs__job_id__resume_post",
+        "summary": "List Job Quality Issues",
+        "operationId": "list_job_quality_issues_api_v1_upload_jobs__job_id__issues_get",
         "parameters": [
           {
             "name": "job_id",
@@ -1446,6 +1471,29 @@
               "type": "string",
               "format": "uuid",
               "title": "Job Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
             }
           },
           {
@@ -1471,7 +1519,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DataQualityIssueItem"
+                  },
+                  "title": "Response List Job Quality Issues Api V1 Upload Jobs  Job Id  Issues Get"
                 }
               }
             }
@@ -1492,11 +1544,11 @@
     "/api/v1/upload/jobs/{job_id}/reprocess-fx": {
       "post": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
-        "summary": "Reprocess Missing Fx",
-        "description": "Trigger background reprocessing of held MISSING_FX_RATE rows without re-upload (ETL-11).",
-        "operationId": "reprocess_missing_fx_api_v1_upload_jobs__job_id__reprocess_fx_post",
+        "summary": "Reprocess Held Fx Rows",
+        "description": "Reprocess MISSING_FX_RATE held rows without re-uploading the file (ETL-11).",
+        "operationId": "reprocess_held_fx_rows_api_v1_upload_jobs__job_id__reprocess_fx_post",
         "parameters": [
           {
             "name": "job_id",
@@ -1531,7 +1583,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/JobEnqueueResponse"
+                  "$ref": "#/components/schemas/ReprocessFxResponse"
                 }
               }
             }
@@ -1549,14 +1601,289 @@
         }
       }
     },
-    "/api/v1/upload/mappings": {
+    "/api/v1/column-mappings": {
       "get": {
         "tags": [
-          "sales-upload-etl"
+          "etl-uploads"
         ],
-        "summary": "List Saved Mappings",
-        "description": "List saved column mapping profiles for the active restaurant (ETL-07).",
-        "operationId": "list_saved_mappings_api_v1_upload_mappings_get",
+        "summary": "List Column Mappings",
+        "operationId": "list_column_mappings_api_v1_column_mappings_get",
+        "parameters": [
+          {
+            "name": "dataset_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "sales",
+                    "inventory",
+                    "expenses",
+                    "purchases"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Type"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ColumnMappingProfileItem"
+                  },
+                  "title": "Response List Column Mappings Api V1 Column Mappings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/column-mappings/import": {
+      "post": {
+        "tags": [
+          "etl-uploads"
+        ],
+        "summary": "Import Column Mapping Profile",
+        "operationId": "import_column_mapping_profile_api_v1_column_mappings_import_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColumnMappingImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ColumnMappingProfileItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/column-mappings/{mapping_id}/export": {
+      "get": {
+        "tags": [
+          "etl-uploads"
+        ],
+        "summary": "Export Column Mapping Profile",
+        "operationId": "export_column_mapping_profile_api_v1_column_mappings__mapping_id__export_get",
+        "parameters": [
+          {
+            "name": "mapping_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mapping Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ColumnMappingProfileItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/products/aliases": {
+      "post": {
+        "tags": [
+          "etl-uploads"
+        ],
+        "summary": "Create Product Alias",
+        "description": "Merge synonymous product names (ETL-13).",
+        "operationId": "create_product_alias_api_v1_products_aliases_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductAliasCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductAliasResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inventory": {
+      "get": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "List Inventory",
+        "operationId": "list_inventory_api_v1_inventory_get",
         "parameters": [
           {
             "name": "limit",
@@ -1606,9 +1933,66 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/SavedMappingResponse"
+                    "$ref": "#/components/schemas/InventoryItemResponse"
                   },
-                  "title": "Response List Saved Mappings Api V1 Upload Mappings Get"
+                  "title": "Response List Inventory Api V1 Inventory Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Upsert Inventory Manual",
+        "operationId": "upsert_inventory_manual_api_v1_inventory_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventoryItemUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryItemResponse"
                 }
               }
             }
@@ -1626,23 +2010,539 @@
         }
       }
     },
-    "/api/v1/upload/mappings/{mapping_id}/export": {
-      "get": {
+    "/api/v1/product-costs": {
+      "post": {
         "tags": [
-          "sales-upload-etl"
+          "operations-4b"
         ],
-        "summary": "Export Saved Mapping",
-        "description": "Export a saved mapping profile as portable JSON (ETL-07).",
-        "operationId": "export_saved_mapping_api_v1_upload_mappings__mapping_id__export_get",
+        "summary": "Create Product Cost Manual",
+        "operationId": "create_product_cost_manual_api_v1_product_costs_post",
         "parameters": [
           {
-            "name": "mapping_id",
-            "in": "path",
-            "required": true,
+            "name": "authorization",
+            "in": "header",
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Mapping Id"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductCostCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductCostResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/expenses": {
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Create Expense Manual",
+        "operationId": "create_expense_manual_api_v1_expenses_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/purchase-invoices": {
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Create Purchase Invoice Manual",
+        "operationId": "create_purchase_invoice_manual_api_v1_purchase_invoices_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseInvoiceCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseInvoiceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/sales": {
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Ingest Integration Sales",
+        "operationId": "ingest_integration_sales_api_v1_integrations_sales_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/IntegrationSalesRecord"
+                },
+                "title": "Records"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/inventory": {
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Ingest Integration Inventory",
+        "operationId": "ingest_integration_inventory_api_v1_integrations_inventory_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InventoryItemUpsertRequest"
+                },
+                "title": "Records"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/expenses": {
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Ingest Integration Expenses",
+        "operationId": "ingest_integration_expenses_api_v1_integrations_expenses_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ExpenseCreateRequest"
+                },
+                "title": "Records"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/purchases": {
+      "post": {
+        "tags": [
+          "operations-4b"
+        ],
+        "summary": "Ingest Integration Purchases",
+        "operationId": "ingest_integration_purchases_api_v1_integrations_purchases_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PurchaseInvoiceCreateRequest"
+                },
+                "title": "Records"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Analytics Dashboard",
+        "operationId": "get_analytics_dashboard_api_v1_analytics_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
             }
           },
           {
@@ -1667,7 +2567,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsDashboardResponse"
+                }
               }
             }
           },
@@ -1684,14 +2586,179 @@
         }
       }
     },
-    "/api/v1/upload/mappings/import": {
+    "/api/v1/analytics/charts/daily-sales": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Daily Sales Chart",
+        "operationId": "get_daily_sales_chart_api_v1_analytics_charts_daily_sales_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChartImageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/charts/top-items": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Top Items Chart",
+        "operationId": "get_top_items_chart_api_v1_analytics_charts_top_items_get",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChartImageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/algorithms/sort": {
       "post": {
         "tags": [
-          "sales-upload-etl"
+          "algorithms"
         ],
-        "summary": "Import Saved Mapping",
-        "description": "Import a mapping profile JSON into the active restaurant (ETL-07).",
-        "operationId": "import_saved_mapping_api_v1_upload_mappings_import_post",
+        "summary": "Run Sort Algorithm",
+        "operationId": "run_sort_algorithm_api_v1_algorithms_sort_post",
         "parameters": [
           {
             "name": "authorization",
@@ -1715,18 +2782,518 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ImportMappingRequest"
+                "$ref": "#/components/schemas/AlgorithmSortRequest"
               }
             }
           }
         },
         "responses": {
-          "201": {
+          "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SavedMappingResponse"
+                  "$ref": "#/components/schemas/AlgorithmBenchmarkItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/algorithms/search": {
+      "post": {
+        "tags": [
+          "algorithms"
+        ],
+        "summary": "Run Search Algorithm",
+        "operationId": "run_search_algorithm_api_v1_algorithms_search_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlgorithmSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlgorithmSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ml/forecast": {
+      "get": {
+        "tags": [
+          "ml"
+        ],
+        "summary": "Get Sales Forecast",
+        "operationId": "get_sales_forecast_api_v1_ml_forecast_get",
+        "parameters": [
+          {
+            "name": "horizon_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 7,
+              "title": "Horizon Days"
+            }
+          },
+          {
+            "name": "lookback_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 30,
+              "default": 90,
+              "title": "Lookback Days"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ml/clusters": {
+      "get": {
+        "tags": [
+          "ml"
+        ],
+        "summary": "Get Item Clusters",
+        "operationId": "get_item_clusters_api_v1_ml_clusters_get",
+        "parameters": [
+          {
+            "name": "lookback_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 30,
+              "default": 90,
+              "title": "Lookback Days"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusteringResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/offers": {
+      "get": {
+        "tags": [
+          "offers"
+        ],
+        "summary": "List Smart Offers",
+        "operationId": "list_smart_offers_api_v1_offers_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffersListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/offers/generate": {
+      "post": {
+        "tags": [
+          "offers"
+        ],
+        "summary": "Generate Offers For Restaurant",
+        "operationId": "generate_offers_for_restaurant_api_v1_offers_generate_post",
+        "parameters": [
+          {
+            "name": "lookback_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 30,
+              "default": 90,
+              "title": "Lookback Days"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateOffersResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/offers/{offer_id}/status": {
+      "post": {
+        "tags": [
+          "offers"
+        ],
+        "summary": "Update Offer Lifecycle Status",
+        "operationId": "update_offer_lifecycle_status_api_v1_offers__offer_id__status_post",
+        "parameters": [
+          {
+            "name": "offer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Offer Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOfferStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmartOfferItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/offers/{offer_id}/feedback": {
+      "post": {
+        "tags": [
+          "offers"
+        ],
+        "summary": "Submit Offer Feedback",
+        "operationId": "submit_offer_feedback_api_v1_offers__offer_id__feedback_post",
+        "parameters": [
+          {
+            "name": "offer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Offer Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferFeedbackResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/offers/margin-settings": {
+      "put": {
+        "tags": [
+          "offers"
+        ],
+        "summary": "Configure Margin Settings",
+        "operationId": "configure_margin_settings_api_v1_offers_margin_settings_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarginSettingsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarginSettingsResponse"
                 }
               }
             }
@@ -1747,6 +3314,388 @@
   },
   "components": {
     "schemas": {
+      "AlgorithmBenchmarkItem": {
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "title": "Algorithm"
+          },
+          "item_count": {
+            "type": "integer",
+            "title": "Item Count"
+          },
+          "comparisons": {
+            "type": "integer",
+            "title": "Comparisons"
+          },
+          "duration_ms": {
+            "type": "number",
+            "title": "Duration Ms"
+          },
+          "preview_top5": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Preview Top5"
+          }
+        },
+        "type": "object",
+        "required": [
+          "algorithm",
+          "item_count",
+          "comparisons",
+          "duration_ms",
+          "preview_top5"
+        ],
+        "title": "AlgorithmBenchmarkItem"
+      },
+      "AlgorithmSearchRequest": {
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "linear_search",
+              "binary_search"
+            ],
+            "title": "Algorithm"
+          },
+          "target_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Target Value"
+          },
+          "search_by": {
+            "type": "string",
+            "enum": [
+              "price",
+              "quantity",
+              "revenue"
+            ],
+            "title": "Search By",
+            "default": "price"
+          },
+          "data_source": {
+            "type": "string",
+            "enum": [
+              "restaurant",
+              "synthetic"
+            ],
+            "title": "Data Source",
+            "default": "restaurant"
+          },
+          "synthetic_size": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Synthetic Size",
+            "default": 100
+          },
+          "presort_for_binary": {
+            "type": "boolean",
+            "title": "Presort For Binary",
+            "default": false
+          },
+          "custom_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "algorithm",
+          "target_value"
+        ],
+        "title": "AlgorithmSearchRequest"
+      },
+      "AlgorithmSearchResponse": {
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "title": "Algorithm"
+          },
+          "found": {
+            "type": "boolean",
+            "title": "Found"
+          },
+          "found_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found Index"
+          },
+          "matched_item": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Item"
+          },
+          "item_count": {
+            "type": "integer",
+            "title": "Item Count"
+          },
+          "comparisons": {
+            "type": "integer",
+            "title": "Comparisons"
+          },
+          "duration_ms": {
+            "type": "number",
+            "title": "Duration Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "algorithm",
+          "found",
+          "found_index",
+          "matched_item",
+          "item_count",
+          "comparisons",
+          "duration_ms"
+        ],
+        "title": "AlgorithmSearchResponse"
+      },
+      "AlgorithmSortRequest": {
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "bubble_sort",
+              "merge_sort"
+            ],
+            "title": "Algorithm"
+          },
+          "sort_by": {
+            "type": "string",
+            "enum": [
+              "price",
+              "quantity",
+              "revenue"
+            ],
+            "title": "Sort By",
+            "default": "revenue"
+          },
+          "descending": {
+            "type": "boolean",
+            "title": "Descending",
+            "default": true
+          },
+          "data_source": {
+            "type": "string",
+            "enum": [
+              "restaurant",
+              "synthetic"
+            ],
+            "title": "Data Source",
+            "default": "restaurant"
+          },
+          "synthetic_size": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Synthetic Size",
+            "default": 100
+          },
+          "custom_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "algorithm"
+        ],
+        "title": "AlgorithmSortRequest"
+      },
+      "AnalyticsDashboardResponse": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "base_currency": {
+            "type": "string",
+            "title": "Base Currency"
+          },
+          "total_sales": {
+            "type": "string",
+            "title": "Total Sales"
+          },
+          "total_orders_count": {
+            "type": "integer",
+            "title": "Total Orders Count"
+          },
+          "total_units_sold": {
+            "type": "string",
+            "title": "Total Units Sold"
+          },
+          "average_order_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Order Value"
+          },
+          "net_profit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit"
+          },
+          "cost_coverage_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "unavailable"
+            ],
+            "title": "Cost Coverage Status"
+          },
+          "cost_unavailable_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Unavailable Code"
+          },
+          "cost_unavailable_reason_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Unavailable Reason Ar"
+          },
+          "cost_unavailable_reason_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Unavailable Reason En"
+          },
+          "top_items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemPerformanceMetric"
+            },
+            "type": "array",
+            "title": "Top Items"
+          },
+          "bottom_items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemPerformanceMetric"
+            },
+            "type": "array",
+            "title": "Bottom Items"
+          },
+          "inventory_status": {
+            "$ref": "#/components/schemas/InventoryStatusSummary"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/PeriodComparisonSummary"
+          },
+          "daily_series": {
+            "items": {
+              "$ref": "#/components/schemas/DailyRevenuePoint"
+            },
+            "type": "array",
+            "title": "Daily Series"
+          },
+          "what_happened_today_ar": {
+            "type": "string",
+            "title": "What Happened Today Ar"
+          },
+          "what_happened_today_en": {
+            "type": "string",
+            "title": "What Happened Today En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date",
+          "base_currency",
+          "total_sales",
+          "total_orders_count",
+          "total_units_sold",
+          "average_order_value",
+          "net_profit",
+          "cost_coverage_status",
+          "top_items",
+          "bottom_items",
+          "inventory_status",
+          "comparison",
+          "daily_series",
+          "what_happened_today_ar",
+          "what_happened_today_en"
+        ],
+        "title": "AnalyticsDashboardResponse"
+      },
       "AuditLogItem": {
         "properties": {
           "id": {
@@ -1823,43 +3772,20 @@
         ],
         "title": "AuditLogItem"
       },
-      "Body_upload_sales_file_api_v1_upload_post": {
+      "Body_upload_dataset_file_api_v1_upload_post": {
         "properties": {
           "file": {
             "type": "string",
             "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
-          },
-          "sheet_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sheet Name"
-          },
-          "header_row_index": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Header Row Index"
           }
         },
         "type": "object",
         "required": [
           "file"
         ],
-        "title": "Body_upload_sales_file_api_v1_upload_post"
+        "title": "Body_upload_dataset_file_api_v1_upload_post"
       },
       "BranchCreateRequest": {
         "properties": {
@@ -1951,17 +3877,67 @@
         ],
         "title": "ChangePasswordRequest"
       },
-      "ColumnMappingCandidate": {
+      "ChartImageResponse": {
         "properties": {
-          "source_column": {
+          "chart_type": {
             "type": "string",
-            "title": "Source Column"
+            "enum": [
+              "daily_sales",
+              "top_items"
+            ],
+            "title": "Chart Type"
           },
-          "source_index": {
+          "mime_type": {
+            "type": "string",
+            "const": "image/png",
+            "title": "Mime Type",
+            "default": "image/png"
+          },
+          "image_base64": {
+            "type": "string",
+            "title": "Image Base64"
+          },
+          "points_count": {
             "type": "integer",
-            "title": "Source Index"
+            "title": "Points Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chart_type",
+          "image_base64",
+          "points_count"
+        ],
+        "title": "ChartImageResponse"
+      },
+      "ClusteredItemMetric": {
+        "properties": {
+          "item_name": {
+            "type": "string",
+            "title": "Item Name"
           },
-          "canonical_field": {
+          "cluster": {
+            "type": "string",
+            "enum": [
+              "star",
+              "medium",
+              "slow"
+            ],
+            "title": "Cluster"
+          },
+          "cluster_label_ar": {
+            "type": "string",
+            "title": "Cluster Label Ar"
+          },
+          "quantity_sold": {
+            "type": "string",
+            "title": "Quantity Sold"
+          },
+          "revenue": {
+            "type": "string",
+            "title": "Revenue"
+          },
+          "profit": {
             "anyOf": [
               {
                 "type": "string"
@@ -1970,75 +3946,246 @@
                 "type": "null"
               }
             ],
-            "title": "Canonical Field"
+            "title": "Profit"
           },
-          "confidence": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "title": "Confidence"
-          },
-          "match_method": {
-            "type": "string",
-            "title": "Match Method"
-          },
-          "detected_type": {
-            "type": "string",
-            "title": "Detected Type",
-            "default": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "mapped",
-              "unmapped"
-            ],
-            "title": "Status",
-            "default": "unmapped"
+          "used_cost_feature": {
+            "type": "boolean",
+            "title": "Used Cost Feature"
           }
         },
         "type": "object",
         "required": [
-          "source_column",
-          "source_index",
-          "confidence",
-          "match_method"
+          "item_name",
+          "cluster",
+          "cluster_label_ar",
+          "quantity_sold",
+          "revenue",
+          "used_cost_feature"
         ],
-        "title": "ColumnMappingCandidate",
-        "description": "Auto-detected mapping result for a single source header (ETL-01, ETL-02)."
+        "title": "ClusteredItemMetric"
+      },
+      "ClusteringResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data",
+              "low_quality"
+            ],
+            "title": "Status"
+          },
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version"
+          },
+          "base_currency": {
+            "type": "string",
+            "title": "Base Currency"
+          },
+          "business_days_count": {
+            "type": "integer",
+            "title": "Business Days Count"
+          },
+          "orders_count": {
+            "type": "integer",
+            "title": "Orders Count"
+          },
+          "remaining_days": {
+            "type": "integer",
+            "title": "Remaining Days",
+            "default": 0
+          },
+          "remaining_orders": {
+            "type": "integer",
+            "title": "Remaining Orders",
+            "default": 0
+          },
+          "random_state": {
+            "type": "integer",
+            "title": "Random State",
+            "default": 42
+          },
+          "features_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features Used"
+          },
+          "message_ar": {
+            "type": "string",
+            "title": "Message Ar"
+          },
+          "message_en": {
+            "type": "string",
+            "title": "Message En"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClusteredItemMetric"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "rule_version",
+          "base_currency",
+          "business_days_count",
+          "orders_count",
+          "message_ar",
+          "message_en"
+        ],
+        "title": "ClusteringResponse"
+      },
+      "ColumnMappingImportRequest": {
+        "properties": {
+          "dataset_type": {
+            "type": "string",
+            "enum": [
+              "sales",
+              "inventory",
+              "expenses",
+              "purchases"
+            ],
+            "title": "Dataset Type"
+          },
+          "profile_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Profile Name"
+          },
+          "header_fingerprint": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Header Fingerprint"
+          },
+          "mapping": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Mapping"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_type",
+          "profile_name",
+          "header_fingerprint",
+          "mapping"
+        ],
+        "title": "ColumnMappingImportRequest"
+      },
+      "ColumnMappingProfileItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "dataset_type": {
+            "type": "string",
+            "enum": [
+              "sales",
+              "inventory",
+              "expenses",
+              "purchases"
+            ],
+            "title": "Dataset Type"
+          },
+          "profile_name": {
+            "type": "string",
+            "title": "Profile Name"
+          },
+          "header_fingerprint": {
+            "type": "string",
+            "title": "Header Fingerprint"
+          },
+          "mapping": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Mapping"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "dataset_type",
+          "profile_name",
+          "header_fingerprint",
+          "mapping",
+          "is_default",
+          "created_at"
+        ],
+        "title": "ColumnMappingProfileItem"
       },
       "ConfirmMappingRequest": {
         "properties": {
-          "mappings": {
+          "mapping": {
             "additionalProperties": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": "object",
-            "minProperties": 1,
-            "title": "Mappings"
+            "title": "Mapping"
           },
-          "date_order_hint": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "DMY",
-                  "MDY",
-                  "ISO"
-                ]
-              },
-              {
-                "type": "null"
-              }
+          "date_order_preference": {
+            "type": "string",
+            "enum": [
+              "AUTO",
+              "DMY",
+              "MDY"
             ],
-            "title": "Date Order Hint"
+            "title": "Date Order Preference",
+            "default": "AUTO"
           },
           "save_profile_name": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 150,
-                "minLength": 2
+                "maxLength": 150
               },
               {
                 "type": "null"
@@ -2046,18 +4193,17 @@
             ],
             "title": "Save Profile Name"
           },
-          "is_default_profile": {
+          "set_as_default": {
             "type": "boolean",
-            "title": "Is Default Profile",
+            "title": "Set As Default",
             "default": false
           }
         },
         "type": "object",
         "required": [
-          "mappings"
+          "mapping"
         ],
-        "title": "ConfirmMappingRequest",
-        "description": "User-confirmed column mapping triggering background Arq processing."
+        "title": "ConfirmMappingRequest"
       },
       "CreateRestaurantRequest": {
         "properties": {
@@ -2158,7 +4304,247 @@
         ],
         "title": "CreateRestaurantResponse"
       },
-      "FeatureGatingItem": {
+      "DailyRevenuePoint": {
+        "properties": {
+          "business_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Business Date"
+          },
+          "total_sales": {
+            "type": "string",
+            "title": "Total Sales"
+          },
+          "orders_count": {
+            "type": "integer",
+            "title": "Orders Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "business_date",
+          "total_sales",
+          "orders_count"
+        ],
+        "title": "DailyRevenuePoint"
+      },
+      "DataQualityIssueItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "ingestion_job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingestion Job Id"
+          },
+          "row_number": {
+            "type": "integer",
+            "title": "Row Number"
+          },
+          "issue_code": {
+            "type": "string",
+            "title": "Issue Code"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "warning",
+              "blocking"
+            ],
+            "title": "Severity"
+          },
+          "message_ar": {
+            "type": "string",
+            "title": "Message Ar"
+          },
+          "message_en": {
+            "type": "string",
+            "title": "Message En"
+          },
+          "raw_row": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Row"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "ingestion_job_id",
+          "row_number",
+          "issue_code",
+          "severity",
+          "message_ar",
+          "message_en",
+          "created_at"
+        ],
+        "title": "DataQualityIssueItem"
+      },
+      "ExpenseCreateRequest": {
+        "properties": {
+          "expense_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Expense Date"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "YER"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expense_date",
+          "category",
+          "amount"
+        ],
+        "title": "ExpenseCreateRequest"
+      },
+      "ExpenseResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "expense_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Expense Date"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "original_currency": {
+            "type": "string",
+            "title": "Original Currency"
+          },
+          "exchange_rate": {
+            "type": "string",
+            "title": "Exchange Rate"
+          },
+          "base_amount": {
+            "type": "string",
+            "title": "Base Amount"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "expense_date",
+          "category",
+          "description",
+          "amount",
+          "original_currency",
+          "exchange_rate",
+          "base_amount",
+          "source_channel"
+        ],
+        "title": "ExpenseResponse"
+      },
+      "FeatureStatusSchema": {
         "properties": {
           "feature": {
             "type": "string",
@@ -2168,7 +4554,7 @@
             "type": "boolean",
             "title": "Available"
           },
-          "reason_code": {
+          "code": {
             "anyOf": [
               {
                 "type": "string"
@@ -2177,9 +4563,9 @@
                 "type": "null"
               }
             ],
-            "title": "Reason Code"
+            "title": "Code"
           },
-          "message_ar": {
+          "reason_ar": {
             "anyOf": [
               {
                 "type": "string"
@@ -2188,9 +4574,9 @@
                 "type": "null"
               }
             ],
-            "title": "Message Ar"
+            "title": "Reason Ar"
           },
-          "message_en": {
+          "reason_en": {
             "anyOf": [
               {
                 "type": "string"
@@ -2199,7 +4585,7 @@
                 "type": "null"
               }
             ],
-            "title": "Message En"
+            "title": "Reason En"
           }
         },
         "type": "object",
@@ -2207,8 +4593,219 @@
           "feature",
           "available"
         ],
-        "title": "FeatureGatingItem",
-        "description": "Graceful feature availability descriptor (ETL-16)."
+        "title": "FeatureStatusSchema"
+      },
+      "ForecastDayPoint": {
+        "properties": {
+          "forecast_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Forecast Date"
+          },
+          "min_sales": {
+            "type": "string",
+            "title": "Min Sales"
+          },
+          "expected_sales": {
+            "type": "string",
+            "title": "Expected Sales"
+          },
+          "max_sales": {
+            "type": "string",
+            "title": "Max Sales"
+          },
+          "is_slump_day": {
+            "type": "boolean",
+            "title": "Is Slump Day",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "forecast_date",
+          "min_sales",
+          "expected_sales",
+          "max_sales"
+        ],
+        "title": "ForecastDayPoint"
+      },
+      "ForecastResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "insufficient_data",
+              "low_quality"
+            ],
+            "title": "Status"
+          },
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version"
+          },
+          "base_currency": {
+            "type": "string",
+            "title": "Base Currency"
+          },
+          "business_days_count": {
+            "type": "integer",
+            "title": "Business Days Count"
+          },
+          "orders_count": {
+            "type": "integer",
+            "title": "Orders Count"
+          },
+          "remaining_days": {
+            "type": "integer",
+            "title": "Remaining Days",
+            "default": 0
+          },
+          "remaining_orders": {
+            "type": "integer",
+            "title": "Remaining Orders",
+            "default": 0
+          },
+          "message_ar": {
+            "type": "string",
+            "title": "Message Ar"
+          },
+          "message_en": {
+            "type": "string",
+            "title": "Message En"
+          },
+          "holdout_mae": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdout Mae"
+          },
+          "holdout_nmae": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdout Nmae"
+          },
+          "confidence_score": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Score"
+          },
+          "trend_direction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down",
+                  "flat"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend Direction"
+          },
+          "predictions": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastDayPoint"
+            },
+            "type": "array",
+            "title": "Predictions"
+          },
+          "slump_hours": {
+            "items": {
+              "$ref": "#/components/schemas/SlumpHourWindow"
+            },
+            "type": "array",
+            "title": "Slump Hours"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "rule_version",
+          "base_currency",
+          "business_days_count",
+          "orders_count",
+          "message_ar",
+          "message_en"
+        ],
+        "title": "ForecastResponse"
+      },
+      "GenerateOffersResponse": {
+        "properties": {
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version"
+          },
+          "generated_count": {
+            "type": "integer",
+            "title": "Generated Count"
+          },
+          "skipped_duplicates_count": {
+            "type": "integer",
+            "title": "Skipped Duplicates Count"
+          },
+          "margin_configured": {
+            "type": "boolean",
+            "title": "Margin Configured"
+          },
+          "margin_message_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Message Ar"
+          },
+          "margin_message_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Message En"
+          },
+          "offers": {
+            "items": {
+              "$ref": "#/components/schemas/SmartOfferItem"
+            },
+            "type": "array",
+            "title": "Offers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_version",
+          "generated_count",
+          "skipped_duplicates_count",
+          "margin_configured"
+        ],
+        "title": "GenerateOffersResponse"
       },
       "HTTPValidationError": {
         "properties": {
@@ -2222,49 +4819,6 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
-      },
-      "ImportMappingRequest": {
-        "properties": {
-          "profile_name": {
-            "type": "string",
-            "maxLength": 150,
-            "minLength": 2,
-            "title": "Profile Name"
-          },
-          "dataset_type": {
-            "type": "string",
-            "const": "sales",
-            "title": "Dataset Type",
-            "default": "sales"
-          },
-          "header_fingerprint": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 16,
-            "title": "Header Fingerprint"
-          },
-          "mappings": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "minProperties": 1,
-            "title": "Mappings"
-          },
-          "is_default": {
-            "type": "boolean",
-            "title": "Is Default",
-            "default": false
-          }
-        },
-        "type": "object",
-        "required": [
-          "profile_name",
-          "header_fingerprint",
-          "mappings"
-        ],
-        "title": "ImportMappingRequest",
-        "description": "Import an exported MappingProfile JSON into column_mappings (ETL-07)."
       },
       "IngestionJobStatusResponse": {
         "properties": {
@@ -2280,10 +4834,26 @@
           },
           "dataset_type": {
             "type": "string",
+            "enum": [
+              "sales",
+              "inventory",
+              "expenses",
+              "purchases"
+            ],
             "title": "Dataset Type"
           },
           "status": {
             "type": "string",
+            "enum": [
+              "uploaded",
+              "parsing",
+              "awaiting_mapping",
+              "validating",
+              "loading",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
             "title": "Status"
           },
           "total_rows": {
@@ -2294,21 +4864,21 @@
             "type": "integer",
             "title": "Processed Rows"
           },
-          "inserted_rows": {
+          "accepted_rows": {
             "type": "integer",
-            "title": "Inserted Rows"
-          },
-          "skipped_duplicate_rows": {
-            "type": "integer",
-            "title": "Skipped Duplicate Rows"
+            "title": "Accepted Rows"
           },
           "rejected_rows": {
             "type": "integer",
             "title": "Rejected Rows"
           },
-          "blocked_fx_rows": {
+          "held_fx_rows": {
             "type": "integer",
-            "title": "Blocked Fx Rows"
+            "title": "Held Fx Rows"
+          },
+          "duplicate_rows": {
+            "type": "integer",
+            "title": "Duplicate Rows"
           },
           "last_checkpoint_row": {
             "type": "integer",
@@ -2329,7 +4899,7 @@
             ],
             "title": "Error Code"
           },
-          "error_message_ar": {
+          "error_message": {
             "anyOf": [
               {
                 "type": "string"
@@ -2338,30 +4908,26 @@
                 "type": "null"
               }
             ],
-            "title": "Error Message Ar"
+            "title": "Error Message"
           },
-          "error_message_en": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error Message En"
+          "unavailable_features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureStatusSchema"
+            },
+            "type": "array",
+            "title": "Unavailable Features"
           },
-          "started_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
+          "preview_rows": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewRowPair"
+            },
+            "type": "array",
+            "title": "Preview Rows"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
           },
           "completed_at": {
             "anyOf": [
@@ -2374,20 +4940,6 @@
               }
             ],
             "title": "Completed At"
-          },
-          "feature_gating": {
-            "items": {
-              "$ref": "#/components/schemas/FeatureGatingItem"
-            },
-            "type": "array",
-            "title": "Feature Gating"
-          },
-          "issues": {
-            "items": {
-              "$ref": "#/components/schemas/JobIssueItem"
-            },
-            "type": "array",
-            "title": "Issues"
           }
         },
         "type": "object",
@@ -2398,15 +4950,54 @@
           "status",
           "total_rows",
           "processed_rows",
-          "inserted_rows",
-          "skipped_duplicate_rows",
+          "accepted_rows",
           "rejected_rows",
-          "blocked_fx_rows",
+          "held_fx_rows",
+          "duplicate_rows",
           "last_checkpoint_row",
-          "cancel_requested"
+          "cancel_requested",
+          "created_at"
         ],
-        "title": "IngestionJobStatusResponse",
-        "description": "Polling response for ETL job progress, issues, and feature gating (API-11, ETL-16)."
+        "title": "IngestionJobStatusResponse"
+      },
+      "IntegrationBatchResponse": {
+        "properties": {
+          "dataset_type": {
+            "type": "string",
+            "enum": [
+              "sales",
+              "inventory",
+              "expenses",
+              "purchases"
+            ],
+            "title": "Dataset Type"
+          },
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          },
+          "duplicates": {
+            "type": "integer",
+            "title": "Duplicates"
+          },
+          "rejected": {
+            "type": "integer",
+            "title": "Rejected"
+          },
+          "held_fx": {
+            "type": "integer",
+            "title": "Held Fx"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_type",
+          "accepted",
+          "duplicates",
+          "rejected",
+          "held_fx"
+        ],
+        "title": "IntegrationBatchResponse"
       },
       "IntegrationKeyCreateRequest": {
         "properties": {
@@ -2554,18 +5145,25 @@
         ],
         "title": "IntegrationKeySummary"
       },
-      "JobEnqueueResponse": {
+      "IntegrationSalesRecord": {
         "properties": {
-          "job_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Job Id"
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
           },
-          "status": {
+          "date": {
             "type": "string",
-            "title": "Status"
+            "title": "Date"
           },
-          "arq_job_id": {
+          "order_time": {
             "anyOf": [
               {
                 "type": "string"
@@ -2574,41 +5172,124 @@
                 "type": "null"
               }
             ],
-            "title": "Arq Job Id"
+            "title": "Order Time"
           },
-          "saved_profile_id": {
+          "item_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Item Name"
+          },
+          "quantity": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Saved Profile Id"
+            "title": "Unit Price"
+          },
+          "total_sales": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Sales"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "YER"
           }
         },
         "type": "object",
         "required": [
-          "job_id",
-          "status"
+          "date",
+          "item_name",
+          "quantity"
         ],
-        "title": "JobEnqueueResponse",
-        "description": "Acknowledgement returned when a job is queued onto Arq."
+        "title": "IntegrationSalesRecord"
       },
-      "JobIssueItem": {
+      "InventoryItemResponse": {
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid",
             "title": "Id"
           },
-          "row_number": {
-            "type": "integer",
-            "title": "Row Number"
+          "item_name": {
+            "type": "string",
+            "title": "Item Name"
           },
-          "column_name": {
+          "normalized_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -2617,29 +5298,21 @@
                 "type": "null"
               }
             ],
-            "title": "Column Name"
+            "title": "Normalized Name"
           },
-          "issue_code": {
+          "unit": {
             "type": "string",
-            "title": "Issue Code"
+            "title": "Unit"
           },
-          "severity": {
+          "current_qty": {
             "type": "string",
-            "title": "Severity"
+            "title": "Current Qty"
           },
-          "message_ar": {
+          "reorder_threshold": {
             "type": "string",
-            "title": "Message Ar"
+            "title": "Reorder Threshold"
           },
-          "message_en": {
-            "type": "string",
-            "title": "Message En"
-          },
-          "resolution_status": {
-            "type": "string",
-            "title": "Resolution Status"
-          },
-          "missing_currency": {
+          "last_cost": {
             "anyOf": [
               {
                 "type": "string"
@@ -2648,44 +5321,168 @@
                 "type": "null"
               }
             ],
-            "title": "Missing Currency"
+            "title": "Last Cost"
           },
-          "effective_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Effective Date"
-          },
-          "reprocess_ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reprocess Ref"
+          "alert_active": {
+            "type": "boolean",
+            "title": "Alert Active",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "id",
-          "row_number",
-          "issue_code",
-          "severity",
-          "message_ar",
-          "message_en",
-          "resolution_status"
+          "item_name",
+          "unit",
+          "current_qty",
+          "reorder_threshold"
         ],
-        "title": "JobIssueItem",
-        "description": "Serialized row from data_quality_issues."
+        "title": "InventoryItemResponse"
+      },
+      "InventoryItemUpsertRequest": {
+        "properties": {
+          "item_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Item Name"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Unit",
+            "default": "unit"
+          },
+          "current_qty": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Current Qty"
+          },
+          "reorder_threshold": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Reorder Threshold",
+            "default": "0"
+          },
+          "last_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_name",
+          "current_qty"
+        ],
+        "title": "InventoryItemUpsertRequest"
+      },
+      "InventoryStatusSummary": {
+        "properties": {
+          "total_items": {
+            "type": "integer",
+            "title": "Total Items"
+          },
+          "low_stock_count": {
+            "type": "integer",
+            "title": "Low Stock Count"
+          },
+          "low_stock_items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Low Stock Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_items",
+          "low_stock_count",
+          "low_stock_items"
+        ],
+        "title": "InventoryStatusSummary"
+      },
+      "ItemPerformanceMetric": {
+        "properties": {
+          "item_name": {
+            "type": "string",
+            "title": "Item Name"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "quantity_sold": {
+            "type": "string",
+            "title": "Quantity Sold"
+          },
+          "revenue": {
+            "type": "string",
+            "title": "Revenue"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
+          "profit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_name",
+          "quantity_sold",
+          "revenue"
+        ],
+        "title": "ItemPerformanceMetric"
       },
       "LoginRequest": {
         "properties": {
@@ -2726,6 +5523,115 @@
         },
         "type": "object",
         "title": "LogoutRequest"
+      },
+      "MappingSuggestionItem": {
+        "properties": {
+          "source_column": {
+            "type": "string",
+            "title": "Source Column"
+          },
+          "target_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Field"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "detected_type": {
+            "type": "string",
+            "title": "Detected Type"
+          },
+          "needs_confirmation": {
+            "type": "boolean",
+            "title": "Needs Confirmation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_column",
+          "target_field",
+          "confidence",
+          "detected_type",
+          "needs_confirmation"
+        ],
+        "title": "MappingSuggestionItem"
+      },
+      "MarginSettingsRequest": {
+        "properties": {
+          "restaurant_min_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 95.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restaurant Min Margin Pct"
+          },
+          "product_overrides": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Product Overrides"
+          }
+        },
+        "type": "object",
+        "title": "MarginSettingsRequest"
+      },
+      "MarginSettingsResponse": {
+        "properties": {
+          "restaurant_min_margin_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restaurant Min Margin Pct"
+          },
+          "product_overrides": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Product Overrides"
+          }
+        },
+        "type": "object",
+        "required": [
+          "restaurant_min_margin_pct",
+          "product_overrides"
+        ],
+        "title": "MarginSettingsResponse"
       },
       "MeResponse": {
         "properties": {
@@ -2878,6 +5784,511 @@
         ],
         "title": "MembershipSummary"
       },
+      "OfferEvidence": {
+        "properties": {
+          "summary_ar": {
+            "type": "string",
+            "title": "Summary Ar"
+          },
+          "summary_en": {
+            "type": "string",
+            "title": "Summary En"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metrics"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Period Start"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "title": "Period End"
+          }
+        },
+        "type": "object",
+        "required": [
+          "summary_ar",
+          "summary_en",
+          "period_start",
+          "period_end"
+        ],
+        "title": "OfferEvidence"
+      },
+      "OfferFeedbackRequest": {
+        "properties": {
+          "feedback": {
+            "type": "string",
+            "enum": [
+              "helpful",
+              "not_helpful"
+            ],
+            "title": "Feedback"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "feedback"
+        ],
+        "title": "OfferFeedbackRequest"
+      },
+      "OfferFeedbackResponse": {
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Offer Id"
+          },
+          "feedback": {
+            "type": "string",
+            "enum": [
+              "helpful",
+              "not_helpful"
+            ],
+            "title": "Feedback"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "offer_id",
+          "feedback",
+          "recorded_at"
+        ],
+        "title": "OfferFeedbackResponse"
+      },
+      "OffersListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SmartOfferItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "OffersListResponse"
+      },
+      "PeriodComparisonSummary": {
+        "properties": {
+          "comparison_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "no_baseline"
+            ],
+            "title": "Comparison Status"
+          },
+          "previous_start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Previous Start Date"
+          },
+          "previous_end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Previous End Date"
+          },
+          "previous_total_sales": {
+            "type": "string",
+            "title": "Previous Total Sales"
+          },
+          "sales_delta": {
+            "type": "string",
+            "title": "Sales Delta"
+          },
+          "sales_change_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sales Change Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "comparison_status",
+          "previous_start_date",
+          "previous_end_date",
+          "previous_total_sales",
+          "sales_delta"
+        ],
+        "title": "PeriodComparisonSummary"
+      },
+      "PreviewRowPair": {
+        "properties": {
+          "row_number": {
+            "type": "integer",
+            "title": "Row Number"
+          },
+          "before": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Before"
+          },
+          "after": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row_number",
+          "before",
+          "after"
+        ],
+        "title": "PreviewRowPair"
+      },
+      "ProductAliasCreateRequest": {
+        "properties": {
+          "canonical_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Canonical Name"
+          },
+          "alias_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Alias Name"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "canonical_name",
+          "alias_name"
+        ],
+        "title": "ProductAliasCreateRequest"
+      },
+      "ProductAliasResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Product Id"
+          },
+          "canonical_name": {
+            "type": "string",
+            "title": "Canonical Name"
+          },
+          "alias_name": {
+            "type": "string",
+            "title": "Alias Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "canonical_name",
+          "alias_name"
+        ],
+        "title": "ProductAliasResponse"
+      },
+      "ProductCostCreateRequest": {
+        "properties": {
+          "item_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Item Name"
+          },
+          "unit_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Unit Cost"
+          },
+          "effective_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Effective Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_name",
+          "unit_cost",
+          "effective_date"
+        ],
+        "title": "ProductCostCreateRequest"
+      },
+      "ProductCostResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Product Id"
+          },
+          "item_name": {
+            "type": "string",
+            "title": "Item Name"
+          },
+          "unit_cost": {
+            "type": "string",
+            "title": "Unit Cost"
+          },
+          "effective_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Effective Date"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "item_name",
+          "unit_cost",
+          "effective_date",
+          "source_channel"
+        ],
+        "title": "ProductCostResponse"
+      },
+      "PurchaseInvoiceCreateRequest": {
+        "properties": {
+          "invoice_number": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Invoice Number"
+          },
+          "supplier_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Name"
+          },
+          "invoice_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Invoice Date"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "YER"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "post_immediately": {
+            "type": "boolean",
+            "title": "Post Immediately",
+            "default": true
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseInvoiceLineInput"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invoice_number",
+          "invoice_date",
+          "items"
+        ],
+        "title": "PurchaseInvoiceCreateRequest"
+      },
+      "PurchaseInvoiceLineInput": {
+        "properties": {
+          "item_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Item Name"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "unit_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Unit Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_name",
+          "quantity",
+          "unit_cost"
+        ],
+        "title": "PurchaseInvoiceLineInput"
+      },
+      "PurchaseInvoiceResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "invoice_number": {
+            "type": "string",
+            "title": "Invoice Number"
+          },
+          "supplier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Name"
+          },
+          "invoice_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Invoice Date"
+          },
+          "total_amount": {
+            "type": "string",
+            "title": "Total Amount"
+          },
+          "base_total_amount": {
+            "type": "string",
+            "title": "Base Total Amount"
+          },
+          "original_currency": {
+            "type": "string",
+            "title": "Original Currency"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "posted",
+              "voided"
+            ],
+            "title": "Status"
+          },
+          "items_count": {
+            "type": "integer",
+            "title": "Items Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "invoice_number",
+          "supplier_name",
+          "invoice_date",
+          "total_amount",
+          "base_total_amount",
+          "original_currency",
+          "status",
+          "items_count"
+        ],
+        "title": "PurchaseInvoiceResponse"
+      },
       "RefreshRequest": {
         "properties": {
           "refresh_token": {
@@ -2893,48 +6304,201 @@
         ],
         "title": "RefreshRequest"
       },
-      "SavedMappingResponse": {
+      "ReprocessFxResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "reprocessed_rows": {
+            "type": "integer",
+            "title": "Reprocessed Rows"
+          },
+          "still_blocked_rows": {
+            "type": "integer",
+            "title": "Still Blocked Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "reprocessed_rows",
+          "still_blocked_rows"
+        ],
+        "title": "ReprocessFxResponse"
+      },
+      "SlumpHourWindow": {
+        "properties": {
+          "hour_of_day": {
+            "type": "integer",
+            "title": "Hour Of Day"
+          },
+          "avg_orders": {
+            "type": "string",
+            "title": "Avg Orders"
+          },
+          "avg_sales": {
+            "type": "string",
+            "title": "Avg Sales"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hour_of_day",
+          "avg_orders",
+          "avg_sales"
+        ],
+        "title": "SlumpHourWindow"
+      },
+      "SmartOfferItem": {
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid",
             "title": "Id"
           },
-          "dataset_type": {
+          "offer_type": {
             "type": "string",
-            "title": "Dataset Type"
+            "enum": [
+              "combo_clearance",
+              "happy_hour",
+              "bundle"
+            ],
+            "title": "Offer Type"
           },
-          "profile_name": {
+          "dedup_key": {
             "type": "string",
-            "title": "Profile Name"
+            "title": "Dedup Key"
           },
-          "header_fingerprint": {
+          "title_ar": {
             "type": "string",
-            "title": "Header Fingerprint"
+            "title": "Title Ar"
           },
-          "mappings": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Mappings"
+          "title_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
           },
-          "is_default": {
-            "type": "boolean",
-            "title": "Is Default"
+          "rationale": {
+            "$ref": "#/components/schemas/OfferEvidence"
+          },
+          "confidence_score": {
+            "type": "string",
+            "title": "Confidence Score"
+          },
+          "min_impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Impact"
+          },
+          "max_impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Impact"
+          },
+          "proposed_discount_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Discount Pct"
+          },
+          "margin_protection_note_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Protection Note Ar"
+          },
+          "margin_protection_note_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Protection Note En"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "viewed",
+              "accepted",
+              "rejected",
+              "expired"
+            ],
+            "title": "Status"
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Valid From"
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date",
+            "title": "Valid Until"
+          },
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version"
+          },
+          "feedback_score": {
+            "type": "integer",
+            "title": "Feedback Score",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
           }
         },
         "type": "object",
         "required": [
           "id",
-          "dataset_type",
-          "profile_name",
-          "header_fingerprint",
-          "mappings",
-          "is_default"
+          "offer_type",
+          "dedup_key",
+          "title_ar",
+          "rationale",
+          "confidence_score",
+          "status",
+          "valid_from",
+          "valid_until",
+          "rule_version",
+          "created_at"
         ],
-        "title": "SavedMappingResponse",
-        "description": "Saved column_mappings profile summary for the active restaurant."
+        "title": "SmartOfferItem"
       },
       "SuspendResponse": {
         "properties": {
@@ -3040,41 +6604,63 @@
         ],
         "title": "TokenPairResponse"
       },
-      "UploadSalesResponse": {
+      "UpdateOfferStatusRequest": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "viewed",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "UpdateOfferStatusRequest"
+      },
+      "UploadInitResponse": {
         "properties": {
           "job_id": {
             "type": "string",
             "format": "uuid",
             "title": "Job Id"
           },
-          "file_id": {
+          "uploaded_file_id": {
             "type": "string",
             "format": "uuid",
-            "title": "File Id"
+            "title": "Uploaded File Id"
+          },
+          "dataset_type": {
+            "type": "string",
+            "enum": [
+              "sales",
+              "inventory",
+              "expenses",
+              "purchases"
+            ],
+            "title": "Dataset Type"
           },
           "status": {
             "type": "string",
+            "enum": [
+              "uploaded",
+              "parsing",
+              "awaiting_mapping",
+              "validating",
+              "loading",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
             "title": "Status"
           },
-          "sanitized_filename": {
-            "type": "string",
-            "title": "Sanitized Filename"
-          },
-          "file_ext": {
-            "type": "string",
-            "enum": [
-              "xlsx",
-              "csv"
-            ],
-            "title": "File Ext"
-          },
-          "size_bytes": {
+          "header_row_index": {
             "type": "integer",
-            "title": "Size Bytes"
-          },
-          "sha256_hash": {
-            "type": "string",
-            "title": "Sha256 Hash"
+            "title": "Header Row Index"
           },
           "sheet_name": {
             "anyOf": [
@@ -3087,65 +6673,9 @@
             ],
             "title": "Sheet Name"
           },
-          "available_sheets": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Available Sheets"
-          },
-          "detected_encoding": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detected Encoding"
-          },
-          "detected_delimiter": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detected Delimiter"
-          },
-          "header_row_index": {
-            "type": "integer",
-            "title": "Header Row Index"
-          },
           "header_fingerprint": {
             "type": "string",
             "title": "Header Fingerprint"
-          },
-          "detected_date_order": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detected Date Order"
-          },
-          "needs_date_clarification": {
-            "type": "boolean",
-            "title": "Needs Date Clarification",
-            "default": false
           },
           "matched_profile_id": {
             "anyOf": [
@@ -3159,7 +6689,12 @@
             ],
             "title": "Matched Profile Id"
           },
-          "matched_profile_name": {
+          "ambiguous_date_order": {
+            "type": "boolean",
+            "title": "Ambiguous Date Order",
+            "default": false
+          },
+          "date_disambiguation_question": {
             "anyOf": [
               {
                 "type": "string"
@@ -3168,48 +6703,42 @@
                 "type": "null"
               }
             ],
-            "title": "Matched Profile Name"
+            "title": "Date Disambiguation Question"
           },
-          "suggested_mappings": {
+          "mapping_suggestions": {
             "items": {
-              "$ref": "#/components/schemas/ColumnMappingCandidate"
+              "$ref": "#/components/schemas/MappingSuggestionItem"
             },
             "type": "array",
-            "title": "Suggested Mappings"
+            "title": "Mapping Suggestions"
           },
           "preview_rows": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/PreviewRowPair"
             },
             "type": "array",
             "title": "Preview Rows"
           },
-          "feature_gating": {
+          "unavailable_features": {
             "items": {
-              "$ref": "#/components/schemas/FeatureGatingItem"
+              "$ref": "#/components/schemas/FeatureStatusSchema"
             },
             "type": "array",
-            "title": "Feature Gating"
+            "title": "Unavailable Features"
           }
         },
         "type": "object",
         "required": [
           "job_id",
-          "file_id",
+          "uploaded_file_id",
+          "dataset_type",
           "status",
-          "sanitized_filename",
-          "file_ext",
-          "size_bytes",
-          "sha256_hash",
           "header_row_index",
           "header_fingerprint",
-          "suggested_mappings",
-          "preview_rows",
-          "feature_gating"
+          "mapping_suggestions",
+          "preview_rows"
         ],
-        "title": "UploadSalesResponse",
-        "description": "Returned after validating & storing a sales file prior to mapping confirmation."
+        "title": "UploadInitResponse"
       },
       "ValidationError": {
         "properties": {

@@ -13,7 +13,7 @@ services:
       - oracle_data:/opt/oracle/oradata
       - ./oracle_init:/opt/oracle/scripts/setup:ro
     healthcheck:
-      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      test: ["CMD-SHELL", "healthcheck.sh"]
       interval: 30s
       timeout: 15s
       retries: 10
@@ -30,11 +30,10 @@ services:
       oracle:
         condition: service_healthy
     environment:
-      CONN_STRING: "oracle:1521/FREEPDB1"
+      CONN_STRING: "sys/${ORACLE_SYS_PASSWORD}@oracle:1521/FREEPDB1"
       ORACLE_PWD: ${ORACLE_SYS_PASSWORD}
-      ORACLE_USER_PWD: ${ORACLE_SYS_PASSWORD}
     ports:
-      - "${ORDS_PORT:-8181}:8080"
+      - "${ORDS_PORT:-8080}:8080"
     volumes:
       - ords_config:/etc/ords/config
     healthcheck:
@@ -47,7 +46,7 @@ services:
       - rip_internal
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     container_name: rip-redis
     restart: unless-stopped
     mem_limit: 256m
@@ -92,8 +91,6 @@ services:
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
     ports:
       - "${API_PORT:-8001}:8001"
-    volumes:
-      - upload_data:/app/storage/uploads
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=3)\""]
       interval: 15s
@@ -103,33 +100,10 @@ services:
     networks:
       - rip_internal
 
-  worker:
-    image: infra-api
-    container_name: rip-worker
-    restart: unless-stopped
-    mem_limit: 512m
-    depends_on:
-      oracle:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    env_file:
-      - ../.env
-    environment:
-      ORACLE_DSN: "oracle:1521/FREEPDB1"
-      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
-      UPLOAD_STORAGE_DIR: "/app/storage/uploads"
-    volumes:
-      - upload_data:/app/storage/uploads
-    command: ["arq", "ai_service_fastapi.app.workers.sales_etl_worker.WorkerSettings"]
-    networks:
-      - rip_internal
-
 volumes:
   oracle_data:
   ords_config:
   redis_data:
-  upload_data:
 
 networks:
   rip_internal:

@@ -1,218 +1,143 @@
-"""Canonical Sales Schema, extra_data PII scrubbing (DB-09), and ETL contracts."""
+"""Canonical schemas, PII scrubbing, and feature gating (Section 7.1, DB-09, ETL-16)."""
 
 from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Any, Literal
+from dataclasses import dataclass
+from typing import Literal
 
-from pydantic import BaseModel, Field
+DatasetType = Literal["sales", "inventory", "expenses", "purchases"]
 
-from ai_service_fastapi.app.services.upload_security import sanitize_formula_cell
-
-REQUIRED_BASE_FIELDS: tuple[str, ...] = ("date", "item_name", "quantity")
-PRICE_OR_TOTAL_FIELDS: tuple[str, ...] = ("unit_price", "total_sales")
-OPTIONAL_FIELDS: tuple[str, ...] = (
+SALES_REQUIRED_FIELDS = ("date", "item_name", "quantity")
+SALES_PRICE_OR_TOTAL_FIELDS = ("unit_price", "total_sales")
+SALES_OPTIONAL_FIELDS = (
+    "unit_price",
+    "total_sales",
     "cost",
     "category",
     "stock_qty",
     "order_time",
     "branch",
     "staff_name",
+    "order_ref",
+    "currency",
 )
-ALL_CANONICAL_FIELDS: tuple[str, ...] = (
-    REQUIRED_BASE_FIELDS + PRICE_OR_TOTAL_FIELDS + OPTIONAL_FIELDS
-)
+SALES_ALL_FIELDS = SALES_REQUIRED_FIELDS + SALES_OPTIONAL_FIELDS
 
-CurrencyCode = Literal["YER", "SAR", "USD"]
-IssueSeverity = Literal["info", "warning", "error", "blocking"]
-IssueResolution = Literal["open", "reprocessing", "resolved", "ignored"]
-MappingStatus = Literal["mapped", "unmapped"]
-DateOrderHint = Literal["DMY", "MDY", "ISO"]
+INVENTORY_REQUIRED_FIELDS = ("item_name", "current_qty")
+INVENTORY_OPTIONAL_FIELDS = ("unit", "reorder_threshold", "last_cost")
 
-ALLOWED_JOB_TRANSITIONS: dict[str, frozenset[str]] = {
-    "uploaded": frozenset({"parsing", "failed", "cancelled"}),
-    "parsing": frozenset({"awaiting_mapping", "validating", "failed", "cancelled"}),
-    "awaiting_mapping": frozenset({"validating", "failed", "cancelled"}),
-    "validating": frozenset({"loading", "awaiting_mapping", "failed", "cancelled"}),
-    "loading": frozenset({"completed", "failed", "cancelled"}),
-    "completed": frozenset(),
-    "failed": frozenset({"parsing", "validating"}),
-    "cancelled": frozenset(),
+EXPENSES_REQUIRED_FIELDS = ("expense_date", "category", "amount")
+EXPENSES_OPTIONAL_FIELDS = ("description", "currency", "external_id")
+
+PURCHASES_REQUIRED_FIELDS = ("invoice_number", "invoice_date", "item_name", "quantity", "unit_cost")
+PURCHASES_OPTIONAL_FIELDS = ("supplier_name", "currency", "external_id")
+
+DATASET_FIELDS: dict[DatasetType, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "sales": (SALES_REQUIRED_FIELDS, SALES_OPTIONAL_FIELDS),
+    "inventory": (INVENTORY_REQUIRED_FIELDS, INVENTORY_OPTIONAL_FIELDS),
+    "expenses": (EXPENSES_REQUIRED_FIELDS, EXPENSES_OPTIONAL_FIELDS),
+    "purchases": (PURCHASES_REQUIRED_FIELDS, PURCHASES_OPTIONAL_FIELDS),
 }
 
-_SENSITIVE_KEY_TOKENS = (
-    "card",
-    "pan",
-    "cvv",
-    "cvc",
-    "iban",
-    "visa",
-    "mastercard",
-    "passport",
-    "national_id",
-    "nationalid",
-    "identity",
-    "id_number",
-    "ssn",
-    "بطاقه",
-    "بطاقة",
-    "هويه",
-    "هوية",
-    "جواز",
-    "ايبان",
-    "رقم وطني",
-    "رقم_وطني",
+# Patterns matching payment card numbers (13-19 digits with optional spaces/dashes) or national IDs
+_CARD_OR_ID_PATTERN = re.compile(r"^(?:\d[\s\-]?){11,19}$")
+_PII_KEY_PATTERN = re.compile(
+    r"(card|pan|cvv|cvc|ssn|national_id|passport|iban|رقم_بطاقة|بطاقة|هوية|جواز)",
+    re.IGNORECASE,
 )
-_CARD_LIKE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_PASSPORT_RE = re.compile(r"^(?:[A-Z]{1,2}\d{6,9}|\d{9,14})$", re.IGNORECASE)
-_NATIONAL_ID_RE = re.compile(r"(?<!\d)\d{10,14}(?!\d)")
 
 
-def _passes_luhn(digits: str) -> bool:
-    if not digits.isdigit() or not (13 <= len(digits) <= 19):
-        return False
-    total = 0
-    reverse_digits = digits[::-1]
-    for idx, ch in enumerate(reverse_digits):
-        n = int(ch)
-        if idx % 2 == 1:
-            n *= 2
-            if n > 9:
-                n -= 9
-        total += n
-    return total % 10 == 0
+@dataclass(frozen=True)
+class FeatureAvailabilityItem:
+    feature: str
+    available: bool
+    code: str | None = None
+    reason_ar: str | None = None
+    reason_en: str | None = None
 
 
-def _is_sensitive_key(key: str) -> bool:
-    lower = key.strip().lower()
-    return any(tok in lower for tok in _SENSITIVE_KEY_TOKENS)
+def evaluate_sales_feature_gating(present_fields: set[str]) -> list[FeatureAvailabilityItem]:
+    """Evaluate ETL-16 graceful feature gating without throwing errors."""
+    items: list[FeatureAvailabilityItem] = []
+    if "cost" in present_fields:
+        items.append(FeatureAvailabilityItem(feature="net_profit_and_margin", available=True))
+    else:
+        items.append(
+            FeatureAvailabilityItem(
+                feature="net_profit_and_margin",
+                available=False,
+                code="FEATURE_UNAVAILABLE",
+                reason_ar=(
+                    "أضف عمود التكلفة (cost) لتفعيل صافي الربح وحماية الهامش؛ "
+                    "يتم عرض الإيرادات حالياً."
+                ),
+                reason_en=(
+                    "Add a cost column to enable net profit and margin protection; "
+                    "showing revenue only."
+                ),
+            )
+        )
 
+    if "order_time" in present_fields:
+        items.append(FeatureAvailabilityItem(feature="hourly_slump_offers", available=True))
+    else:
+        items.append(
+            FeatureAvailabilityItem(
+                feature="hourly_slump_offers",
+                available=False,
+                code="FEATURE_UNAVAILABLE",
+                reason_ar=(
+                    "أضف وقت الطلب (order_time) لتوجيه العروض لساعات الركود؛ "
+                    "يتم الاعتماد على أيام الهدوء."
+                ),
+                reason_en=(
+                    "Add order_time to target slump hours; falling back to quiet business days."
+                ),
+            )
+        )
 
-def _looks_like_card_or_id(key: str, value: Any) -> bool:
-    if _is_sensitive_key(key):
-        return True
-    if value is None:
-        return False
-    text = str(value).strip()
-    if not text:
-        return False
-    for match in _CARD_LIKE_RE.findall(text):
-        digits_only = re.sub(r"\D", "", match)
-        if _passes_luhn(digits_only):
-            return True
-    if _NATIONAL_ID_RE.fullmatch(text):
-        return True
-    if _PASSPORT_RE.fullmatch(text) and any(ch.isalpha() for ch in text):
-        return True
-    return False
+    if "stock_qty" in present_fields:
+        items.append(FeatureAvailabilityItem(feature="stock_clearance_offers", available=True))
+    else:
+        items.append(
+            FeatureAvailabilityItem(
+                feature="stock_clearance_offers",
+                available=False,
+                code="FEATURE_UNAVAILABLE",
+                reason_ar="أضف كمية المخزون (stock_qty) لتفعيل عروض تصريف المخزون.",
+                reason_en="Add stock_qty to enable slow-stock clearance offers.",
+            )
+        )
+    return items
 
 
 def sanitize_extra_data(
-    raw_extra: dict[str, Any],
+    raw_extra: dict[str, object],
     *,
-    max_bytes: int = 8192,
-) -> tuple[dict[str, Any], list[str]]:
-    """Drop payment-card/national-ID/passport values and enforce JSON size cap (DB-09)."""
-    cleaned: dict[str, Any] = {}
-    dropped_keys: list[str] = []
-
-    for raw_key, raw_val in raw_extra.items():
-        key = str(raw_key).strip()
-        if not key:
+    max_bytes: int = 2048,
+) -> str | None:
+    """Serialize extra_data JSON, dropping card/ID patterns and bounding size (DB-09)."""
+    if not raw_extra:
+        return None
+    cleaned: dict[str, object] = {}
+    for key, val in raw_extra.items():
+        if val is None or str(val).strip() == "":
             continue
-        if _looks_like_card_or_id(key, raw_val):
-            dropped_keys.append(key)
+        if _PII_KEY_PATTERN.search(key):
             continue
-        safe_val = sanitize_formula_cell(raw_val)
-        if isinstance(safe_val, Decimal):
-            cleaned[key] = str(safe_val)
-        else:
-            cleaned[key] = safe_val
+        val_str = str(val).strip()
+        if _CARD_OR_ID_PATTERN.match(val_str):
+            continue
+        cleaned[key[:64]] = val_str[:256]
 
-    while (
-        cleaned
-        and len(json.dumps(cleaned, ensure_ascii=False, default=str).encode("utf-8")) > max_bytes
-    ):
+    if not cleaned:
+        return None
+
+    encoded = json.dumps(cleaned, ensure_ascii=False, separators=(",", ":"))
+    while len(encoded.encode("utf-8")) > max_bytes and cleaned:
         last_key = next(reversed(cleaned))
         cleaned.pop(last_key)
-        dropped_keys.append(f"{last_key}:size_limit")
-
-    return cleaned, dropped_keys
-
-
-class DataQualityIssueRecord(BaseModel):
-    """Row-level diagnostic record persisted in data_quality_issues (ETL-09, ETL-11)."""
-
-    row_number: int = Field(..., ge=0)
-    column_name: str | None = None
-    issue_code: str
-    severity: IssueSeverity = "error"
-    message_ar: str
-    message_en: str
-    resolution_status: IssueResolution = "open"
-    missing_currency: CurrencyCode | None = None
-    effective_date: date | None = None
-    reprocess_ref: str | None = None
-
-
-class ColumnMappingCandidate(BaseModel):
-    """Auto-detected mapping result for a single source header (ETL-01, ETL-02)."""
-
-    source_column: str
-    source_index: int
-    canonical_field: str | None = None
-    confidence: float = Field(..., ge=0.0, le=1.0)
-    match_method: str
-    detected_type: str = "string"
-    status: MappingStatus = "unmapped"
-
-
-class MappingProfile(BaseModel):
-    """Exportable/importable mapping template linked to header fingerprint (ETL-07)."""
-
-    dataset_type: str = "sales"
-    header_fingerprint: str
-    mappings: dict[str, str]
-    sheet_name: str | None = None
-    header_row_index: int = 0
-    encoding: str | None = None
-    delimiter: str | None = None
-    date_order_hint: DateOrderHint | None = None
-
-
-class FeatureGatingItem(BaseModel):
-    """Graceful feature availability descriptor (ETL-16)."""
-
-    feature: str
-    available: bool
-    reason_code: str | None = None
-    message_ar: str | None = None
-    message_en: str | None = None
-
-
-class CanonicalSalesRow(BaseModel):
-    """Validated, normalized sales record ready for sales_unified persistence."""
-
-    row_number: int
-    deterministic_hash: str
-    business_date: date
-    sold_at: datetime
-    item_name: str
-    normalized_item_name: str
-    category: str | None = None
-    quantity: Decimal
-    unit_price: Decimal
-    total_sales: Decimal
-    cost: Decimal | None = None
-    stock_qty: Decimal | None = None
-    original_currency: CurrencyCode
-    exchange_rate: Decimal
-    base_unit_price: Decimal
-    base_total_sales: Decimal
-    base_cost: Decimal | None = None
-    branch_name: str | None = None
-    staff_name: str | None = None
-    extra_data: dict[str, Any] = Field(default_factory=dict)
+        encoded = json.dumps(cleaned, ensure_ascii=False, separators=(",", ":"))
+    return encoded if cleaned else None

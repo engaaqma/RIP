@@ -57,19 +57,19 @@ class Settings(BaseSettings):
     lockout_base_seconds: int = 60
     lockout_max_seconds: int = 3600
 
-    # Stage 4A Upload & Sales ETL Limits (ETL-02, ETL-14, DB-09, DB-14)
-    upload_storage_dir: str = "storage/uploads"
-    upload_max_bytes: int = 20 * 1024 * 1024
+    # Stage 4 & 5 ETL / Storage / Algorithms limits (ETL-14, DB-09, DB-14, ALG-05)
+    storage_dir: str = "./storage_uploads"
+    upload_max_bytes: int = 15 * 1024 * 1024
     upload_max_rows: int = 100_000
-    upload_max_xlsx_uncompressed_bytes: int = 100 * 1024 * 1024
-    upload_max_xlsx_compression_ratio: int = 100
-    upload_max_xlsx_entries: int = 2000
+    upload_chunk_size: int = 500
+    extra_data_max_bytes: int = 2048
     upload_retention_days: int = 30
-    etl_mapping_confidence_threshold: float = 0.6
-    etl_extra_data_max_bytes: int = 8192
-    default_timezone: str = "Asia/Aden"
-    default_currency: str = "YER"
-    default_cutoff_hour: int = 4
+    rate_limit_upload_max: int = 20
+    rate_limit_upload_window_seconds: int = 300
+    rate_limit_algorithms_max: int = 30
+    rate_limit_algorithms_window_seconds: int = 60
+    algorithms_bubble_max_items: int = 5000
+    algorithms_timeout_seconds: float = 10.0
 
     @field_validator("jwt_secret_v1")
     @classmethod

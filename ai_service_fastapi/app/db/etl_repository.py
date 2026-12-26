@@ -1,1019 +1,1471 @@
-"""Oracle ETL repository strictly using secured v_* views (TEN-04/05/11, DB-03/14)."""
+"""Stage 4 & 5 tenant-scoped ETL, inventory/expenses/purchases, and analytics repository."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Generator, Sequence
-from contextlib import contextmanager
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
-
-import oracledb
-from pydantic import BaseModel
 
 from ai_service_fastapi.app.core.errors import AppError
 from ai_service_fastapi.app.core.ids import raw16_to_uuid, uuid7, uuid_to_raw16
+from ai_service_fastapi.app.core.money import to_money
 from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
-from ai_service_fastapi.app.schemas.canonical_schema import (
-    ALLOWED_JOB_TRANSITIONS,
-    CanonicalSalesRow,
-    CurrencyCode,
+from ai_service_fastapi.app.schemas.canonical_schema import DatasetType
+from ai_service_fastapi.app.schemas.etl import (
+    ColumnMappingProfileItem,
+    DataQualityIssueItem,
+    DateOrderPref,
+    ExpenseResponse,
+    InventoryItemResponse,
+    JobStatusType,
+    ProductAliasResponse,
+    ProductCostResponse,
+    PurchaseInvoiceLineInput,
+    PurchaseInvoiceResponse,
+)
+from ai_service_fastapi.app.services.column_mapper import normalize_product_name
+from ai_service_fastapi.app.services.data_cleaner import (
+    CleanSalesRow,
     DataQualityIssueRecord,
-    IssueResolution,
 )
 
 
-def _read_clob(val: Any) -> str | None:
-    if val is None:
-        return None
-    if hasattr(val, "read"):
-        return str(val.read())
-    return str(val)
-
-
-def _to_dec(val: Any) -> Decimal:
-    if isinstance(val, Decimal):
-        return val
-    return Decimal(str(val))
-
-
-class RestaurantEtlSettings(BaseModel):
+@dataclass(frozen=True)
+class RestaurantSettingsRecord:
     restaurant_id: UUID
     timezone: str
-    business_day_cutoff_hour: int
-    base_currency: CurrencyCode
+    cutoff_hour: int
+    base_currency: str
 
 
-class UploadedFileRecord(BaseModel):
+@dataclass
+class UploadedFileRecord:
     id: UUID
     restaurant_id: UUID
-    uploaded_by_user_id: UUID | None = None
-    dataset_type: str
+    dataset_type: DatasetType
     original_filename: str
-    file_ext: str
-    mime_type: str | None = None
-    size_bytes: int
-    sha256_hash: str
     storage_key: str
-    sheet_name: str | None = None
-    detected_encoding: str | None = None
-    detected_delimiter: str | None = None
-    header_row_index: int | None = None
-    header_fingerprint: str | None = None
-    row_count_estimate: int | None = None
-    expires_at: datetime
-    purged_at: datetime | None = None
+    file_sha256: str
+    file_size_bytes: int
+    row_count: int
+    expires_at: datetime | None
+    purged_at: datetime | None
 
 
-class IngestionJobRecord(BaseModel):
+@dataclass
+class IngestionJobRecord:
     id: UUID
     restaurant_id: UUID
     uploaded_file_id: UUID
-    column_mapping_id: UUID | None = None
-    dataset_type: str
-    status: str
-    mapping_json: str | None = None
-    detected_headers_json: str | None = None
-    feature_gating_json: str | None = None
-    date_order_hint: str | None = None
-    total_rows: int = 0
-    processed_rows: int = 0
-    inserted_rows: int = 0
-    skipped_duplicate_rows: int = 0
-    rejected_rows: int = 0
-    blocked_fx_rows: int = 0
-    last_checkpoint_row: int = 0
-    chunk_size: int = 500
-    current_attempt: int = 0
-    cancel_requested: bool = False
-    error_code: str | None = None
-    error_message_ar: str | None = None
-    error_message_en: str | None = None
-    started_at: datetime | None = None
-    completed_at: datetime | None = None
+    dataset_type: DatasetType
+    status: JobStatusType
+    total_rows: int
+    processed_rows: int
+    accepted_rows: int
+    rejected_rows: int
+    held_fx_rows: int
+    duplicate_rows: int
+    last_checkpoint_row: int
+    cancel_requested: bool
+    date_order_preference: DateOrderPref
+    mapping_profile_id: UUID | None
+    preview_json: str | None
+    summary_json: str | None
+    error_code: str | None
+    error_message: str | None
+    created_at: datetime
+    completed_at: datetime | None
 
 
-class ColumnMappingRecord(BaseModel):
-    id: UUID
-    restaurant_id: UUID
-    dataset_type: str
-    profile_name: str
-    header_fingerprint: str
-    mapping_json: str
-    is_default: bool
+@dataclass(frozen=True)
+class SaleAnalyticsRow:
+    business_date: date
+    sold_at: datetime
+    item_name: str
+    category: str | None
+    quantity: Decimal
+    unit_price: Decimal
+    total_sales: Decimal
+    cost: Decimal | None
+    base_total_sales: Decimal
+    base_cost: Decimal | None
+    product_id: UUID | None
 
 
-class StoredIssueRecord(BaseModel):
-    id: UUID
-    restaurant_id: UUID
-    ingestion_job_id: UUID
-    row_number: int
-    column_name: str | None = None
-    issue_code: str
-    severity: str
-    message_ar: str
-    message_en: str
-    resolution_status: str
-    missing_currency: str | None = None
-    effective_date: date | None = None
-    reprocess_ref: str | None = None
+@dataclass(frozen=True)
+class ProductCostEntry:
+    product_id: UUID
+    unit_cost: Decimal
+    effective_date: date
 
 
-class OracleEtlRepository:
-    """Data-access layer for Stage 4A ETL using ONLY RIP_APP / RIP_JOBS secured views."""
-
-    def __init__(self, pool_manager: OraclePoolManager) -> None:
-        self._pool = pool_manager
-
-    @contextmanager
-    def _conn(
+class ETLRepository(Protocol):
+    def get_restaurant_settings(self, session_id: UUID) -> RestaurantSettingsRecord: ...
+    def get_restaurant_settings_for_job(self, restaurant_id: UUID) -> RestaurantSettingsRecord: ...
+    def check_duplicate_file_sha256(self, session_id: UUID, file_sha256: str) -> bool: ...
+    def create_upload_and_job(
+        self,
+        *,
+        session_id: UUID,
+        restaurant_id: UUID,
+        user_id: UUID,
+        dataset_type: DatasetType,
+        original_filename: str,
+        storage_key: str,
+        file_sha256: str,
+        file_size_bytes: int,
+        row_count: int,
+        total_rows: int,
+        expires_at: datetime,
+        preview_rows_json: str,
+        mapping_profile_id: UUID | None,
+        status: JobStatusType,
+    ) -> tuple[UUID, UUID]: ...
+    def get_job(self, session_id: UUID, job_id: UUID) -> IngestionJobRecord | None: ...
+    def get_job_for_worker(
+        self, restaurant_id: UUID, job_id: UUID
+    ) -> tuple[IngestionJobRecord, UploadedFileRecord] | None: ...
+    def update_job_state(
         self,
         *,
         restaurant_id: UUID,
+        job_id: UUID,
+        status: JobStatusType,
+        processed_rows: int | None = None,
+        accepted_rows: int | None = None,
+        rejected_rows: int | None = None,
+        held_fx_rows: int | None = None,
+        duplicate_rows: int | None = None,
+        last_checkpoint_row: int | None = None,
+        summary_json: str | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        completed_at: datetime | None = None,
+    ) -> None: ...
+    def confirm_job_mapping(
+        self,
+        *,
+        session_id: UUID,
+        job_id: UUID,
+        date_order_preference: DateOrderPref,
+        mapping_profile_id: UUID,
+    ) -> None: ...
+    def request_job_cancel(self, session_id: UUID, job_id: UUID) -> bool: ...
+    def find_mapping_by_fingerprint(
+        self, session_id: UUID, dataset_type: DatasetType, fingerprint: str
+    ) -> ColumnMappingProfileItem | None: ...
+    def get_mapping_by_id(
+        self, restaurant_id: UUID, mapping_id: UUID, *, for_job: bool = False
+    ) -> ColumnMappingProfileItem | None: ...
+    def save_mapping_profile(
+        self,
+        *,
+        session_id: UUID,
+        restaurant_id: UUID,
+        dataset_type: DatasetType,
+        profile_name: str,
+        header_fingerprint: str,
+        mapping: dict[str, str | None],
+        is_default: bool,
+    ) -> ColumnMappingProfileItem: ...
+    def list_mapping_profiles(
+        self, session_id: UUID, dataset_type: DatasetType | None, limit: int, offset: int
+    ) -> list[ColumnMappingProfileItem]: ...
+    def export_mapping_profile(
+        self, session_id: UUID, mapping_id: UUID
+    ) -> ColumnMappingProfileItem | None: ...
+    def get_fx_rates_map(
+        self, restaurant_id: UUID, *, session_id: UUID | None = None
+    ) -> dict[tuple[str, str, date], Decimal]: ...
+    def get_existing_sales_hashes(self, restaurant_id: UUID) -> set[str]: ...
+    def resolve_or_create_product(
+        self,
+        restaurant_id: UUID,
+        item_name: str,
+        category: str | None = None,
+        *,
         session_id: UUID | None = None,
-    ) -> Generator[Any, None, None]:
+    ) -> UUID: ...
+    def create_product_alias(
+        self,
+        *,
+        session_id: UUID,
+        restaurant_id: UUID,
+        canonical_name: str,
+        alias_name: str,
+        category: str | None,
+    ) -> ProductAliasResponse: ...
+    def insert_sales_chunk(
+        self, restaurant_id: UUID, rows: list[CleanSalesRow], *, session_id: UUID | None = None
+    ) -> int: ...
+    def insert_data_quality_issues(
+        self,
+        restaurant_id: UUID,
+        job_id: UUID | None,
+        issues: list[DataQualityIssueRecord],
+        *,
+        session_id: UUID | None = None,
+    ) -> None: ...
+    def list_data_quality_issues(
+        self, session_id: UUID, job_id: UUID, limit: int, offset: int
+    ) -> list[DataQualityIssueItem]: ...
+    def get_unresolved_fx_issues(
+        self, session_id: UUID, job_id: UUID
+    ) -> list[DataQualityIssueItem]: ...
+    def mark_issue_resolved(self, session_id: UUID, issue_id: UUID) -> None: ...
+    # Stage 4B inventory, costs, expenses, purchases
+    def upsert_inventory_item(
+        self,
+        *,
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        item_name: str,
+        unit: str,
+        current_qty: Decimal,
+        reorder_threshold: Decimal,
+        last_cost: Decimal | None,
+        source_channel: str,
+        reference_id: UUID | None = None,
+    ) -> InventoryItemResponse: ...
+    def list_inventory_items(
+        self, session_id: UUID, limit: int, offset: int
+    ) -> list[InventoryItemResponse]: ...
+    def add_product_cost(
+        self,
+        *,
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        item_name: str,
+        unit_cost: Decimal,
+        effective_date: date,
+        source_channel: str,
+    ) -> ProductCostResponse: ...
+    def create_expense(
+        self,
+        *,
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        expense_date: date,
+        category: str,
+        description: str | None,
+        amount: Decimal,
+        currency: str,
+        exchange_rate: Decimal,
+        base_amount: Decimal,
+        source_channel: str,
+        external_id: str | None,
+    ) -> ExpenseResponse | None: ...
+    def create_purchase_invoice(
+        self,
+        *,
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        invoice_number: str,
+        supplier_name: str | None,
+        invoice_date: date,
+        currency: str,
+        exchange_rate: Decimal,
+        items: list[PurchaseInvoiceLineInput],
+        post_immediately: bool,
+        source_channel: str,
+        external_id: str | None,
+    ) -> PurchaseInvoiceResponse | None: ...
+    # Stage 5 analytics read methods
+    def list_sales_for_period(
+        self, session_id: UUID, start_date: date, end_date: date
+    ) -> list[SaleAnalyticsRow]: ...
+    def list_product_costs(self, session_id: UUID) -> list[ProductCostEntry]: ...
+
+
+class OracleETLRepository:
+    """Oracle implementation accessing only RIP_OWNER.v_* secured views (DB-03, TEN-04)."""
+
+    def __init__(self, pool: OraclePoolManager) -> None:
+        self._pool = pool
+
+    def _ctx(self, restaurant_id: UUID, session_id: UUID | None) -> Any:
         if session_id is not None:
-            with self._pool.acquire_tenant_connection(session_id) as conn:
-                yield conn
-        else:
-            with self._pool.acquire_job_connection(restaurant_id) as conn:
-                yield conn
+            return self._pool.acquire_tenant_connection(session_id)
+        return self._pool.acquire_job_connection(restaurant_id)
 
-    def get_restaurant_settings(
-        self,
-        restaurant_id: UUID,
-        *,
-        session_id: UUID | None = None,
-    ) -> RestaurantEtlSettings:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+    def get_restaurant_settings(self, session_id: UUID) -> RestaurantSettingsRecord:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    """
-                    SELECT id, timezone, business_day_cutoff_hour, base_currency
-                    FROM RIP_OWNER.v_restaurants_self
-                    """
+                    "SELECT id, timezone, business_day_cutoff_hour, base_currency "
+                    "FROM RIP_OWNER.v_restaurants_self"
                 )
                 row = cur.fetchone()
                 if row is None:
                     raise AppError(
                         status_code=404,
-                        code="NOT_FOUND",
-                        message_ar="المطعم غير موجود.",
-                        message_en="Restaurant not found.",
+                        code="RESTAURANT_NOT_FOUND",
+                        message_ar="لم يتم العثور على إعدادات المطعم.",
+                        message_en="Restaurant settings not found.",
                     )
-                return RestaurantEtlSettings(
+                return RestaurantSettingsRecord(
                     restaurant_id=raw16_to_uuid(row[0]),
                     timezone=str(row[1]),
-                    business_day_cutoff_hour=int(row[2]),
-                    base_currency=str(row[3]),  # type: ignore[arg-type]
+                    cutoff_hour=int(row[2]),
+                    base_currency=str(row[3]),
                 )
 
-    def create_uploaded_file(
-        self,
-        *,
-        restaurant_id: UUID,
-        uploaded_by_user_id: UUID | None,
-        dataset_type: str = "sales",
-        original_filename: str,
-        file_ext: str,
-        mime_type: str | None,
-        size_bytes: int,
-        sha256_hash: str,
-        storage_key: str,
-        retention_days: int = 30,
-        session_id: UUID | None = None,
-    ) -> UploadedFileRecord:
-        file_id = uuid7()
-        expires_at = datetime.now(UTC) + timedelta(days=retention_days)
-        try:
-            with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO RIP_OWNER.v_uploaded_files (
-                            id, restaurant_id, uploaded_by_user_id, dataset_type,
-                            original_filename, file_ext, mime_type, size_bytes,
-                            sha256_hash, storage_key, expires_at
-                        ) VALUES (
-                            :fid, :rid, :user_id, :dtype, :fname, :ext, :mime, :sz,
-                            :sha, :skey, :exp
-                        )
-                        """,
-                        {
-                            "fid": uuid_to_raw16(file_id),
-                            "rid": uuid_to_raw16(restaurant_id),
-                            "user_id": uuid_to_raw16(uploaded_by_user_id)
-                            if uploaded_by_user_id
-                            else None,
-                            "dtype": dataset_type,
-                            "fname": original_filename,
-                            "ext": file_ext,
-                            "mime": mime_type,
-                            "sz": size_bytes,
-                            "sha": sha256_hash.lower(),
-                            "skey": storage_key,
-                            "exp": expires_at,
-                        },
+    def get_restaurant_settings_for_job(self, restaurant_id: UUID) -> RestaurantSettingsRecord:
+        with self._pool.acquire_job_connection(restaurant_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, timezone, business_day_cutoff_hour, base_currency "
+                    "FROM RIP_OWNER.v_restaurants_self"
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise AppError(
+                        status_code=404,
+                        code="RESTAURANT_NOT_FOUND",
+                        message_ar="لم يتم العثور على المطعم.",
+                        message_en="Restaurant not found.",
                     )
-                conn.commit()
-        except oracledb.IntegrityError as exc:
-            if "ORA-00001" in str(exc):
-                raise AppError(
-                    status_code=409,
-                    code="DUPLICATE_FILE",
-                    message_ar=(
-                        "تم رفع هذا الملف مسبقاً لهذا المطعم. لا يمكن استيراد نفس الملف مرتين."
-                    ),
-                    message_en=(
-                        "This file has already been uploaded for this restaurant "
-                        "(duplicate SHA-256)."
-                    ),
-                ) from exc
-            raise
-        return UploadedFileRecord(
-            id=file_id,
-            restaurant_id=restaurant_id,
-            uploaded_by_user_id=uploaded_by_user_id,
-            dataset_type=dataset_type,
-            original_filename=original_filename,
-            file_ext=file_ext,
-            mime_type=mime_type,
-            size_bytes=size_bytes,
-            sha256_hash=sha256_hash.lower(),
-            storage_key=storage_key,
-            expires_at=expires_at,
-        )
+                return RestaurantSettingsRecord(
+                    restaurant_id=raw16_to_uuid(row[0]),
+                    timezone=str(row[1]),
+                    cutoff_hour=int(row[2]),
+                    base_currency=str(row[3]),
+                )
 
-    def get_uploaded_file(
+    def check_duplicate_file_sha256(self, session_id: UUID, file_sha256: str) -> bool:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) FROM RIP_OWNER.v_uploaded_files WHERE file_sha256 = :sha",
+                    {"sha": file_sha256},
+                )
+                return int(cur.fetchone()[0]) > 0
+
+    def create_upload_and_job(
         self,
-        file_id: UUID,
-        restaurant_id: UUID,
         *,
-        session_id: UUID | None = None,
-    ) -> UploadedFileRecord | None:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+        session_id: UUID,
+        restaurant_id: UUID,
+        user_id: UUID,
+        dataset_type: DatasetType,
+        original_filename: str,
+        storage_key: str,
+        file_sha256: str,
+        file_size_bytes: int,
+        row_count: int,
+        total_rows: int,
+        expires_at: datetime,
+        preview_rows_json: str,
+        mapping_profile_id: UUID | None,
+        status: JobStatusType,
+    ) -> tuple[UUID, UUID]:
+        file_id = uuid7()
+        job_id = uuid7()
+        rest_raw = uuid_to_raw16(restaurant_id)
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, restaurant_id, uploaded_by_user_id, dataset_type,
-                           original_filename, file_ext, mime_type, size_bytes,
-                           sha256_hash, storage_key, sheet_name, detected_encoding,
-                           detected_delimiter, header_row_index, header_fingerprint,
-                           row_count_estimate, expires_at, purged_at
-                    FROM RIP_OWNER.v_uploaded_files
-                    WHERE id = :fid
-                    """,
-                    {"fid": uuid_to_raw16(file_id)},
-                )
-                r = cur.fetchone()
-                if r is None:
-                    return None
-                return UploadedFileRecord(
-                    id=raw16_to_uuid(r[0]),
-                    restaurant_id=raw16_to_uuid(r[1]),
-                    uploaded_by_user_id=raw16_to_uuid(r[2]) if r[2] else None,
-                    dataset_type=str(r[3]),
-                    original_filename=str(r[4]),
-                    file_ext=str(r[5]),
-                    mime_type=str(r[6]) if r[6] is not None else None,
-                    size_bytes=int(r[7]),
-                    sha256_hash=str(r[8]),
-                    storage_key=str(r[9]),
-                    sheet_name=str(r[10]) if r[10] is not None else None,
-                    detected_encoding=str(r[11]) if r[11] is not None else None,
-                    detected_delimiter=str(r[12]) if r[12] is not None else None,
-                    header_row_index=int(r[13]) if r[13] is not None else None,
-                    header_fingerprint=str(r[14]) if r[14] is not None else None,
-                    row_count_estimate=int(r[15]) if r[15] is not None else None,
-                    expires_at=r[16],
-                    purged_at=r[17],
-                )
-
-    def update_uploaded_file_metadata(
-        self,
-        file_id: UUID,
-        restaurant_id: UUID,
-        *,
-        sheet_name: str | None = None,
-        detected_encoding: str | None = None,
-        detected_delimiter: str | None = None,
-        header_row_index: int | None = None,
-        header_fingerprint: str | None = None,
-        row_count_estimate: int | None = None,
-        session_id: UUID | None = None,
-    ) -> None:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE RIP_OWNER.v_uploaded_files
-                    SET sheet_name         = :sname,
-                        detected_encoding  = :enc,
-                        detected_delimiter = :delim,
-                        header_row_index   = :hidx,
-                        header_fingerprint = :hfp,
-                        row_count_estimate = :rcnt,
-                        updated_at         = SYSTIMESTAMP
-                    WHERE id = :fid
+                    INSERT INTO RIP_OWNER.v_uploaded_files (
+                        id, restaurant_id, uploaded_by_user_id, dataset_type,
+                        original_filename, storage_key, file_sha256,
+                        file_size_bytes, row_count, expires_at
+                    ) VALUES (
+                        :fid, :rid, :uid, :dtype, :fname, :skey, :sha, :fsize, :rcnt, :exp
+                    )
                     """,
                     {
                         "fid": uuid_to_raw16(file_id),
-                        "sname": sheet_name,
-                        "enc": detected_encoding,
-                        "delim": detected_delimiter,
-                        "hidx": header_row_index,
-                        "hfp": header_fingerprint,
-                        "rcnt": row_count_estimate,
+                        "rid": rest_raw,
+                        "uid": uuid_to_raw16(user_id),
+                        "dtype": dataset_type,
+                        "fname": original_filename[:255],
+                        "skey": storage_key,
+                        "sha": file_sha256,
+                        "fsize": file_size_bytes,
+                        "rcnt": row_count,
+                        "exp": expires_at,
                     },
                 )
-            conn.commit()
-
-    def create_ingestion_job(
-        self,
-        *,
-        restaurant_id: UUID,
-        uploaded_file_id: UUID,
-        dataset_type: str = "sales",
-        chunk_size: int = 500,
-        mapping_json: str | None = None,
-        column_mapping_id: UUID | None = None,
-        date_order_hint: str | None = None,
-        session_id: UUID | None = None,
-    ) -> IngestionJobRecord:
-        job_id = uuid7()
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO RIP_OWNER.v_ingestion_jobs (
-                        id, restaurant_id, uploaded_file_id, column_mapping_id,
-                        dataset_type, status, mapping_json, date_order_hint, chunk_size
+                        id, restaurant_id, uploaded_file_id, dataset_type,
+                        status, total_rows, mapping_profile_id, preview_json
                     ) VALUES (
-                        :jid, :rid, :fid, :cmid, :dtype, 'uploaded', :mjson, :dhint, :csize
+                        :jid, :rid, :fid, :dtype, :st, :trows, :mpid, :pjson
                     )
                     """,
                     {
                         "jid": uuid_to_raw16(job_id),
-                        "rid": uuid_to_raw16(restaurant_id),
-                        "fid": uuid_to_raw16(uploaded_file_id),
-                        "cmid": uuid_to_raw16(column_mapping_id) if column_mapping_id else None,
+                        "rid": rest_raw,
+                        "fid": uuid_to_raw16(file_id),
                         "dtype": dataset_type,
-                        "mjson": mapping_json,
-                        "dhint": date_order_hint,
-                        "csize": chunk_size,
+                        "st": status,
+                        "trows": total_rows,
+                        "mpid": uuid_to_raw16(mapping_profile_id) if mapping_profile_id else None,
+                        "pjson": preview_rows_json,
                     },
                 )
             conn.commit()
-        return IngestionJobRecord(
-            id=job_id,
-            restaurant_id=restaurant_id,
-            uploaded_file_id=uploaded_file_id,
-            column_mapping_id=column_mapping_id,
-            dataset_type=dataset_type,
-            status="uploaded",
-            mapping_json=mapping_json,
-            date_order_hint=date_order_hint,
-            chunk_size=chunk_size,
-        )
+        return file_id, job_id
 
-    def get_ingestion_job(
-        self,
-        job_id: UUID,
-        restaurant_id: UUID,
-        *,
-        session_id: UUID | None = None,
-    ) -> IngestionJobRecord | None:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+    def get_job(self, session_id: UUID, job_id: UUID) -> IngestionJobRecord | None:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, restaurant_id, uploaded_file_id, column_mapping_id,
-                           dataset_type, status, mapping_json, detected_headers_json,
-                           feature_gating_json, date_order_hint, total_rows,
-                           processed_rows, inserted_rows, skipped_duplicate_rows,
-                           rejected_rows, blocked_fx_rows, last_checkpoint_row,
-                           chunk_size, current_attempt, cancel_requested,
-                           error_code, error_message_ar, error_message_en,
-                           started_at, completed_at
+                    SELECT id, restaurant_id, uploaded_file_id, dataset_type, status,
+                           total_rows, processed_rows, accepted_rows, rejected_rows,
+                           held_fx_rows, duplicate_rows, last_checkpoint_row,
+                           cancel_requested, date_order_preference, mapping_profile_id,
+                           preview_json, summary_json, error_code, error_message,
+                           created_at, completed_at
                     FROM RIP_OWNER.v_ingestion_jobs
                     WHERE id = :jid
                     """,
                     {"jid": uuid_to_raw16(job_id)},
                 )
-                r = cur.fetchone()
-                if r is None:
+                row = cur.fetchone()
+                return self._map_job_row(row) if row else None
+
+    def get_job_for_worker(
+        self, restaurant_id: UUID, job_id: UUID
+    ) -> tuple[IngestionJobRecord, UploadedFileRecord] | None:
+        with self._pool.acquire_job_connection(restaurant_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT j.id, j.restaurant_id, j.uploaded_file_id, j.dataset_type, j.status,
+                           j.total_rows, j.processed_rows, j.accepted_rows, j.rejected_rows,
+                           j.held_fx_rows, j.duplicate_rows, j.last_checkpoint_row,
+                           j.cancel_requested, j.date_order_preference, j.mapping_profile_id,
+                           j.preview_json, j.summary_json, j.error_code, j.error_message,
+                           j.created_at, j.completed_at,
+                           f.original_filename, f.storage_key, f.file_sha256,
+                           f.file_size_bytes, f.row_count, f.expires_at, f.purged_at
+                    FROM RIP_OWNER.v_ingestion_jobs j
+                    JOIN RIP_OWNER.v_uploaded_files f ON f.id = j.uploaded_file_id
+                    WHERE j.id = :jid
+                    """,
+                    {"jid": uuid_to_raw16(job_id)},
+                )
+                row = cur.fetchone()
+                if row is None:
                     return None
-                return IngestionJobRecord(
-                    id=raw16_to_uuid(r[0]),
-                    restaurant_id=raw16_to_uuid(r[1]),
-                    uploaded_file_id=raw16_to_uuid(r[2]),
-                    column_mapping_id=raw16_to_uuid(r[3]) if r[3] else None,
-                    dataset_type=str(r[4]),
-                    status=str(r[5]),
-                    mapping_json=_read_clob(r[6]),
-                    detected_headers_json=_read_clob(r[7]),
-                    feature_gating_json=_read_clob(r[8]),
-                    date_order_hint=str(r[9]) if r[9] is not None else None,
-                    total_rows=int(r[10]),
-                    processed_rows=int(r[11]),
-                    inserted_rows=int(r[12]),
-                    skipped_duplicate_rows=int(r[13]),
-                    rejected_rows=int(r[14]),
-                    blocked_fx_rows=int(r[15]),
-                    last_checkpoint_row=int(r[16]),
-                    chunk_size=int(r[17]),
-                    current_attempt=int(r[18]),
-                    cancel_requested=int(r[19]) == 1,
-                    error_code=str(r[20]) if r[20] is not None else None,
-                    error_message_ar=str(r[21]) if r[21] is not None else None,
-                    error_message_en=str(r[22]) if r[22] is not None else None,
-                    started_at=r[23],
-                    completed_at=r[24],
+                job = self._map_job_row(row[:21])
+                uf = UploadedFileRecord(
+                    id=raw16_to_uuid(row[2]),
+                    restaurant_id=raw16_to_uuid(row[1]),
+                    dataset_type=row[3],
+                    original_filename=str(row[21]),
+                    storage_key=str(row[22]),
+                    file_sha256=str(row[23]),
+                    file_size_bytes=int(row[24]),
+                    row_count=int(row[25]),
+                    expires_at=row[26],
+                    purged_at=row[27],
                 )
+                return job, uf
 
-    def transition_job_status(
-        self,
-        job_id: UUID,
-        restaurant_id: UUID,
-        new_status: str,
-        *,
-        mapping_json: str | None = None,
-        detected_headers_json: str | None = None,
-        feature_gating_json: str | None = None,
-        date_order_hint: str | None = None,
-        total_rows: int | None = None,
-        error_code: str | None = None,
-        error_message_ar: str | None = None,
-        error_message_en: str | None = None,
-        increment_attempt: bool = False,
-        session_id: UUID | None = None,
-    ) -> IngestionJobRecord:
-        current = self.get_ingestion_job(job_id, restaurant_id, session_id=session_id)
-        if current is None:
-            raise AppError(
-                status_code=404,
-                code="NOT_FOUND",
-                message_ar="مهمة الاستيراد غير موجودة.",
-                message_en="Ingestion job not found.",
-            )
-        if new_status != current.status:
-            allowed = ALLOWED_JOB_TRANSITIONS.get(current.status, frozenset())
-            if new_status not in allowed:
-                raise ValueError(f"Invalid job transition: {current.status} -> {new_status}")
+    def _map_job_row(self, row: tuple[Any, ...]) -> IngestionJobRecord:
+        def _clob(v: Any) -> str | None:
+            if v is None:
+                return None
+            return str(v.read() if hasattr(v, "read") else v)
 
-        now_utc = datetime.now(UTC)
-        started_at = current.started_at or (now_utc if new_status == "parsing" else None)
-        completed_at = (
-            now_utc if new_status in ("completed", "failed", "cancelled") else current.completed_at
+        return IngestionJobRecord(
+            id=raw16_to_uuid(row[0]),
+            restaurant_id=raw16_to_uuid(row[1]),
+            uploaded_file_id=raw16_to_uuid(row[2]),
+            dataset_type=row[3],
+            status=row[4],
+            total_rows=int(row[5]),
+            processed_rows=int(row[6]),
+            accepted_rows=int(row[7]),
+            rejected_rows=int(row[8]),
+            held_fx_rows=int(row[9]),
+            duplicate_rows=int(row[10]),
+            last_checkpoint_row=int(row[11]),
+            cancel_requested=bool(row[12]),
+            date_order_preference=row[13],
+            mapping_profile_id=raw16_to_uuid(row[14]) if row[14] else None,
+            preview_json=_clob(row[15]),
+            summary_json=_clob(row[16]),
+            error_code=row[17],
+            error_message=row[18],
+            created_at=row[19],
+            completed_at=row[20],
         )
-        next_attempt = current.current_attempt + (1 if increment_attempt else 0)
 
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE RIP_OWNER.v_ingestion_jobs
-                    SET status                = :st,
-                        mapping_json          = :mjson,
-                        detected_headers_json = :hjson,
-                        feature_gating_json   = :gjson,
-                        date_order_hint       = :dhint,
-                        total_rows            = :trows,
-                        error_code            = :ecode,
-                        error_message_ar      = :emar,
-                        error_message_en      = :emen,
-                        started_at            = :sat,
-                        completed_at          = :cat,
-                        current_attempt       = :att,
-                        updated_at            = SYSTIMESTAMP
-                    WHERE id = :jid
-                    """,
-                    {
-                        "jid": uuid_to_raw16(job_id),
-                        "st": new_status,
-                        "mjson": mapping_json if mapping_json is not None else current.mapping_json,
-                        "hjson": (
-                            detected_headers_json
-                            if detected_headers_json is not None
-                            else current.detected_headers_json
-                        ),
-                        "gjson": (
-                            feature_gating_json
-                            if feature_gating_json is not None
-                            else current.feature_gating_json
-                        ),
-                        "dhint": (
-                            date_order_hint
-                            if date_order_hint is not None
-                            else current.date_order_hint
-                        ),
-                        "trows": total_rows if total_rows is not None else current.total_rows,
-                        "ecode": error_code,
-                        "emar": error_message_ar,
-                        "emen": error_message_en,
-                        "sat": started_at,
-                        "cat": completed_at,
-                        "att": next_attempt,
-                    },
-                )
-            conn.commit()
-        updated = self.get_ingestion_job(job_id, restaurant_id, session_id=session_id)
-        assert updated is not None
-        return updated
-
-    def update_job_checkpoint(
+    def update_job_state(
         self,
-        job_id: UUID,
-        restaurant_id: UUID,
         *,
-        last_checkpoint_row: int,
-        processed_rows: int,
-        inserted_rows: int,
-        skipped_duplicate_rows: int,
-        rejected_rows: int,
-        blocked_fx_rows: int,
-        session_id: UUID | None = None,
+        restaurant_id: UUID,
+        job_id: UUID,
+        status: JobStatusType,
+        processed_rows: int | None = None,
+        accepted_rows: int | None = None,
+        rejected_rows: int | None = None,
+        held_fx_rows: int | None = None,
+        duplicate_rows: int | None = None,
+        last_checkpoint_row: int | None = None,
+        summary_json: str | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        completed_at: datetime | None = None,
     ) -> None:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+        with self._pool.acquire_job_connection(restaurant_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE RIP_OWNER.v_ingestion_jobs
-                    SET last_checkpoint_row    = :cp,
-                        processed_rows         = :proc,
-                        inserted_rows          = :ins,
-                        skipped_duplicate_rows = :skip,
-                        rejected_rows          = :rej,
-                        blocked_fx_rows        = :bfx,
-                        updated_at             = SYSTIMESTAMP
+                    SET status = :st,
+                        processed_rows = COALESCE(:proc, processed_rows),
+                        accepted_rows = COALESCE(:acc, accepted_rows),
+                        rejected_rows = COALESCE(:rej, rejected_rows),
+                        held_fx_rows = COALESCE(:hfx, held_fx_rows),
+                        duplicate_rows = COALESCE(:dup, duplicate_rows),
+                        last_checkpoint_row = COALESCE(:chk, last_checkpoint_row),
+                        summary_json = COALESCE(:sjson, summary_json),
+                        error_code = COALESCE(:ecode, error_code),
+                        error_message = COALESCE(:emsg, error_message),
+                        completed_at = COALESCE(:comp, completed_at),
+                        updated_at = SYSTIMESTAMP
                     WHERE id = :jid
                     """,
                     {
-                        "jid": uuid_to_raw16(job_id),
-                        "cp": last_checkpoint_row,
+                        "st": status,
                         "proc": processed_rows,
-                        "ins": inserted_rows,
-                        "skip": skipped_duplicate_rows,
+                        "acc": accepted_rows,
                         "rej": rejected_rows,
-                        "bfx": blocked_fx_rows,
+                        "hfx": held_fx_rows,
+                        "dup": duplicate_rows,
+                        "chk": last_checkpoint_row,
+                        "sjson": summary_json,
+                        "ecode": error_code,
+                        "emsg": error_message,
+                        "comp": completed_at,
+                        "jid": uuid_to_raw16(job_id),
                     },
                 )
             conn.commit()
 
-    def request_job_cancellation(
+    def confirm_job_mapping(
         self,
-        job_id: UUID,
-        restaurant_id: UUID,
         *,
-        session_id: UUID | None = None,
-    ) -> bool:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+        session_id: UUID,
+        job_id: UUID,
+        date_order_preference: DateOrderPref,
+        mapping_profile_id: UUID,
+    ) -> None:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE RIP_OWNER.v_ingestion_jobs
+                    SET status = 'validating',
+                        date_order_preference = :dpref,
+                        mapping_profile_id = :mpid,
+                        updated_at = SYSTIMESTAMP
+                    WHERE id = :jid
+                    """,
+                    {
+                        "dpref": date_order_preference,
+                        "mpid": uuid_to_raw16(mapping_profile_id),
+                        "jid": uuid_to_raw16(job_id),
+                    },
+                )
+            conn.commit()
+
+    def request_job_cancel(self, session_id: UUID, job_id: UUID) -> bool:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE RIP_OWNER.v_ingestion_jobs
                     SET cancel_requested = 1,
-                        updated_at       = SYSTIMESTAMP
+                        updated_at = SYSTIMESTAMP
                     WHERE id = :jid
-                      AND status NOT IN ('completed', 'cancelled')
+                      AND status NOT IN ('completed', 'failed', 'cancelled')
                     """,
                     {"jid": uuid_to_raw16(job_id)},
                 )
-                ok = bool(cur.rowcount and cur.rowcount > 0)
+                changed = int(cur.rowcount or 0) > 0
             conn.commit()
-        return ok
+        return changed
 
-    def is_cancel_requested(self, job_id: UUID, restaurant_id: UUID) -> bool:
-        with self._conn(restaurant_id=restaurant_id) as conn:
+    def find_mapping_by_fingerprint(
+        self, session_id: UUID, dataset_type: DatasetType, fingerprint: str
+    ) -> ColumnMappingProfileItem | None:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT cancel_requested FROM RIP_OWNER.v_ingestion_jobs WHERE id = :jid",
-                    {"jid": uuid_to_raw16(job_id)},
+                    """
+                    SELECT id, dataset_type, profile_name, header_fingerprint,
+                           mapping_json, is_default, created_at
+                    FROM RIP_OWNER.v_column_mappings
+                    WHERE dataset_type = :dtype
+                      AND header_fingerprint = :fp
+                    ORDER BY is_default DESC, updated_at DESC
+                    FETCH FIRST 1 ROWS ONLY
+                    """,
+                    {"dtype": dataset_type, "fp": fingerprint},
                 )
                 row = cur.fetchone()
-                return bool(row and int(row[0]) == 1)
+                return self._map_profile_row(row) if row else None
 
-    def insert_data_quality_issues(
-        self,
-        job_id: UUID,
-        restaurant_id: UUID,
-        issues: Sequence[DataQualityIssueRecord],
-        *,
-        session_id: UUID | None = None,
-    ) -> int:
-        if not issues:
-            return 0
-        payload = [
-            {
-                "iid": uuid_to_raw16(uuid7()),
-                "rid": uuid_to_raw16(restaurant_id),
-                "jid": uuid_to_raw16(job_id),
-                "rnum": iss.row_number,
-                "cname": iss.column_name,
-                "icode": iss.issue_code,
-                "sev": iss.severity,
-                "mar": iss.message_ar[:500],
-                "men": iss.message_en[:500],
-                "rst": iss.resolution_status,
-                "mcur": iss.missing_currency,
-                "edate": iss.effective_date,
-                "rref": iss.reprocess_ref,
-            }
-            for iss in issues
-        ]
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+    def get_mapping_by_id(
+        self, restaurant_id: UUID, mapping_id: UUID, *, for_job: bool = False
+    ) -> ColumnMappingProfileItem | None:
+        with self._pool.acquire_job_connection(restaurant_id) as conn:
             with conn.cursor() as cur:
-                cur.executemany(
+                cur.execute(
                     """
-                    INSERT INTO RIP_OWNER.v_data_quality_issues (
-                        id, restaurant_id, ingestion_job_id, row_number, column_name,
-                        issue_code, severity, message_ar, message_en, resolution_status,
-                        missing_currency, effective_date, reprocess_ref
-                    ) VALUES (
-                        :iid, :rid, :jid, :rnum, :cname, :icode, :sev, :mar, :men, :rst,
-                        :mcur, :edate, :rref
-                    )
+                    SELECT id, dataset_type, profile_name, header_fingerprint,
+                           mapping_json, is_default, created_at
+                    FROM RIP_OWNER.v_column_mappings
+                    WHERE id = :mid
                     """,
-                    payload,
+                    {"mid": uuid_to_raw16(mapping_id)},
                 )
-            conn.commit()
-        return len(payload)
+                row = cur.fetchone()
+                return self._map_profile_row(row) if row else None
 
-    def list_data_quality_issues(
-        self,
-        job_id: UUID,
-        restaurant_id: UUID,
-        *,
-        issue_code: str | None = None,
-        resolution_status: str | None = None,
-        session_id: UUID | None = None,
-    ) -> list[StoredIssueRecord]:
-        sql = """
-            SELECT id, restaurant_id, ingestion_job_id, row_number, column_name,
-                   issue_code, severity, message_ar, message_en, resolution_status,
-                   missing_currency, effective_date, reprocess_ref
-            FROM RIP_OWNER.v_data_quality_issues
-            WHERE ingestion_job_id = :jid
-              AND (:icode IS NULL OR issue_code = :icode)
-              AND (:rst IS NULL OR resolution_status = :rst)
-            ORDER BY row_number ASC, created_at ASC
-        """
-        params: dict[str, Any] = {
-            "jid": uuid_to_raw16(job_id),
-            "icode": issue_code,
-            "rst": resolution_status,
-        }
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, params)
-                return [
-                    StoredIssueRecord(
-                        id=raw16_to_uuid(r[0]),
-                        restaurant_id=raw16_to_uuid(r[1]),
-                        ingestion_job_id=raw16_to_uuid(r[2]),
-                        row_number=int(r[3]),
-                        column_name=str(r[4]) if r[4] is not None else None,
-                        issue_code=str(r[5]),
-                        severity=str(r[6]),
-                        message_ar=str(r[7]),
-                        message_en=str(r[8]),
-                        resolution_status=str(r[9]),
-                        missing_currency=str(r[10]) if r[10] is not None else None,
-                        effective_date=r[11].date() if isinstance(r[11], datetime) else r[11],
-                        reprocess_ref=str(r[12]) if r[12] is not None else None,
-                    )
-                    for r in cur.fetchall()
-                ]
+    def _map_profile_row(self, row: tuple[Any, ...]) -> ColumnMappingProfileItem:
+        raw_json = row[4].read() if hasattr(row[4], "read") else str(row[4])
+        return ColumnMappingProfileItem(
+            id=raw16_to_uuid(row[0]),
+            dataset_type=row[1],
+            profile_name=str(row[2]),
+            header_fingerprint=str(row[3]),
+            mapping=json.loads(raw_json),
+            is_default=bool(row[5]),
+            created_at=row[6],
+        )
 
-    def mark_issues_resolution(
-        self,
-        issue_ids: Sequence[UUID],
-        restaurant_id: UUID,
-        resolution_status: IssueResolution,
-        *,
-        session_id: UUID | None = None,
-    ) -> int:
-        if not issue_ids:
-            return 0
-        resolved_at = datetime.now(UTC) if resolution_status == "resolved" else None
-        payload = [
-            {"iid": uuid_to_raw16(i), "rst": resolution_status, "rat": resolved_at}
-            for i in issue_ids
-        ]
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
-                cur.executemany(
-                    """
-                    UPDATE RIP_OWNER.v_data_quality_issues
-                    SET resolution_status = :rst,
-                        resolved_at       = :rat,
-                        updated_at        = SYSTIMESTAMP
-                    WHERE id = :iid
-                    """,
-                    payload,
-                )
-            conn.commit()
-        return len(payload)
-
-    def save_column_mapping(
+    def save_mapping_profile(
         self,
         *,
+        session_id: UUID,
         restaurant_id: UUID,
-        dataset_type: str = "sales",
+        dataset_type: DatasetType,
         profile_name: str,
         header_fingerprint: str,
-        mapping_dict: dict[str, str],
-        is_default: bool = False,
-        session_id: UUID | None = None,
-    ) -> ColumnMappingRecord:
-        cm_id = uuid7()
-        mapping_json = json.dumps(mapping_dict, ensure_ascii=False)
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+        mapping: dict[str, str | None],
+        is_default: bool,
+    ) -> ColumnMappingProfileItem:
+        mid = uuid7()
+        now = datetime.now(UTC)
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
+                if is_default:
+                    cur.execute(
+                        "UPDATE RIP_OWNER.v_column_mappings SET is_default = 0 "
+                        "WHERE dataset_type = :dtype AND header_fingerprint = :fp",
+                        {"dtype": dataset_type, "fp": header_fingerprint},
+                    )
                 cur.execute(
                     """
                     INSERT INTO RIP_OWNER.v_column_mappings (
                         id, restaurant_id, dataset_type, profile_name,
                         header_fingerprint, mapping_json, is_default
                     ) VALUES (
-                        :cmid, :rid, :dtype, :pname, :hfp, :mjson, :isdef
+                        :mid, :rid, :dtype, :pname, :fp, :mjson, :isdef
                     )
                     """,
                     {
-                        "cmid": uuid_to_raw16(cm_id),
+                        "mid": uuid_to_raw16(mid),
                         "rid": uuid_to_raw16(restaurant_id),
                         "dtype": dataset_type,
-                        "pname": profile_name,
-                        "hfp": header_fingerprint,
-                        "mjson": mapping_json,
+                        "pname": profile_name[:150],
+                        "fp": header_fingerprint,
+                        "mjson": json.dumps(mapping, ensure_ascii=False),
                         "isdef": 1 if is_default else 0,
                     },
                 )
             conn.commit()
-        return ColumnMappingRecord(
-            id=cm_id,
-            restaurant_id=restaurant_id,
+        return ColumnMappingProfileItem(
+            id=mid,
             dataset_type=dataset_type,
             profile_name=profile_name,
             header_fingerprint=header_fingerprint,
-            mapping_json=mapping_json,
+            mapping=mapping,
             is_default=is_default,
+            created_at=now,
         )
 
-    def get_column_mapping_by_fingerprint(
-        self,
-        restaurant_id: UUID,
-        header_fingerprint: str,
-        *,
-        dataset_type: str = "sales",
-        session_id: UUID | None = None,
-    ) -> ColumnMappingRecord | None:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+    def list_mapping_profiles(
+        self, session_id: UUID, dataset_type: DatasetType | None, limit: int, offset: int
+    ) -> list[ColumnMappingProfileItem]:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, restaurant_id, dataset_type, profile_name,
-                           header_fingerprint, mapping_json, is_default
-                    FROM RIP_OWNER.v_column_mappings
-                    WHERE dataset_type = :dtype
-                      AND header_fingerprint = :hfp
-                    ORDER BY is_default DESC, updated_at DESC
-                    FETCH FIRST 1 ROWS ONLY
-                    """,
-                    {"dtype": dataset_type, "hfp": header_fingerprint},
-                )
-                r = cur.fetchone()
-                if r is None:
-                    return None
-                return ColumnMappingRecord(
-                    id=raw16_to_uuid(r[0]),
-                    restaurant_id=raw16_to_uuid(r[1]),
-                    dataset_type=str(r[2]),
-                    profile_name=str(r[3]),
-                    header_fingerprint=str(r[4]),
-                    mapping_json=_read_clob(r[5]) or "{}",
-                    is_default=int(r[6]) == 1,
-                )
+                if dataset_type:
+                    cur.execute(
+                        """
+                        SELECT id, dataset_type, profile_name, header_fingerprint,
+                               mapping_json, is_default, created_at
+                        FROM RIP_OWNER.v_column_mappings
+                        WHERE dataset_type = :dtype
+                        ORDER BY created_at DESC
+                        OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
+                        """,
+                        {"dtype": dataset_type, "off": offset, "lim": limit},
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, dataset_type, profile_name, header_fingerprint,
+                               mapping_json, is_default, created_at
+                        FROM RIP_OWNER.v_column_mappings
+                        ORDER BY created_at DESC
+                        OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
+                        """,
+                        {"off": offset, "lim": limit},
+                    )
+                return [self._map_profile_row(r) for r in cur.fetchall()]
 
-    def list_column_mappings(
-        self,
-        restaurant_id: UUID,
-        *,
-        dataset_type: str | None = None,
-        limit: int = 50,
-        offset: int = 0,
-        session_id: UUID | None = None,
-    ) -> list[ColumnMappingRecord]:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+    def export_mapping_profile(
+        self, session_id: UUID, mapping_id: UUID
+    ) -> ColumnMappingProfileItem | None:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, restaurant_id, dataset_type, profile_name,
-                           header_fingerprint, mapping_json, is_default
+                    SELECT id, dataset_type, profile_name, header_fingerprint,
+                           mapping_json, is_default, created_at
                     FROM RIP_OWNER.v_column_mappings
-                    WHERE (:dtype IS NULL OR dataset_type = :dtype)
-                    ORDER BY is_default DESC, updated_at DESC
+                    WHERE id = :mid
+                    """,
+                    {"mid": uuid_to_raw16(mapping_id)},
+                )
+                row = cur.fetchone()
+                return self._map_profile_row(row) if row else None
+
+    def get_fx_rates_map(
+        self, restaurant_id: UUID, *, session_id: UUID | None = None
+    ) -> dict[tuple[str, str, date], Decimal]:
+        with self._ctx(restaurant_id, session_id) as conn:
+            with conn.cursor() as cur:
+                # Tenant overrides ordered after global so restaurant-specific rate wins
+                cur.execute(
+                    """
+                    SELECT restaurant_id, from_currency, to_currency, rate, effective_date
+                    FROM RIP_OWNER.v_exchange_rates
+                    ORDER BY CASE WHEN restaurant_id IS NULL THEN 0 ELSE 1 END, effective_date ASC
+                    """
+                )
+                rates: dict[tuple[str, str, date], Decimal] = {}
+                for _, from_cur, to_cur, rate, eff_date in cur.fetchall():
+                    d = eff_date.date() if isinstance(eff_date, datetime) else eff_date
+                    rates[(str(from_cur), str(to_cur), d)] = Decimal(str(rate))
+                return rates
+
+    def get_existing_sales_hashes(self, restaurant_id: UUID) -> set[str]:
+        with self._pool.acquire_job_connection(restaurant_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT deterministic_hash FROM RIP_OWNER.v_sales_unified")
+                return {str(r[0]) for r in cur.fetchall()}
+
+    def resolve_or_create_product(
+        self,
+        restaurant_id: UUID,
+        item_name: str,
+        category: str | None = None,
+        *,
+        session_id: UUID | None = None,
+    ) -> UUID:
+        norm = normalize_product_name(item_name)
+        with self._ctx(restaurant_id, session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT product_id FROM RIP_OWNER.v_product_aliases "
+                    "WHERE normalized_alias = :norm FETCH FIRST 1 ROWS ONLY",
+                    {"norm": norm},
+                )
+                alias_row = cur.fetchone()
+                if alias_row:
+                    return raw16_to_uuid(alias_row[0])
+
+                cur.execute(
+                    "SELECT id FROM RIP_OWNER.v_products "
+                    "WHERE normalized_name = :norm FETCH FIRST 1 ROWS ONLY",
+                    {"norm": norm},
+                )
+                prod_row = cur.fetchone()
+                if prod_row:
+                    return raw16_to_uuid(prod_row[0])
+
+                pid = uuid7()
+                cur.execute(
+                    """
+                    INSERT INTO RIP_OWNER.v_products (
+                        id, restaurant_id, canonical_name, normalized_name, category
+                    ) VALUES (:pid, :rid, :cname, :nname, :cat)
+                    """,
+                    {
+                        "pid": uuid_to_raw16(pid),
+                        "rid": uuid_to_raw16(restaurant_id),
+                        "cname": item_name[:200],
+                        "nname": norm[:200],
+                        "cat": category[:120] if category else None,
+                    },
+                )
+            conn.commit()
+        return pid
+
+    def create_product_alias(
+        self,
+        *,
+        session_id: UUID,
+        restaurant_id: UUID,
+        canonical_name: str,
+        alias_name: str,
+        category: str | None,
+    ) -> ProductAliasResponse:
+        pid = self.resolve_or_create_product(
+            restaurant_id, canonical_name, category, session_id=session_id
+        )
+        aid = uuid7()
+        norm_alias = normalize_product_name(alias_name)
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO RIP_OWNER.v_product_aliases (
+                        id, restaurant_id, product_id, alias_name, normalized_alias
+                    ) VALUES (:aid, :rid, :pid, :aname, :nalias)
+                    """,
+                    {
+                        "aid": uuid_to_raw16(aid),
+                        "rid": uuid_to_raw16(restaurant_id),
+                        "pid": uuid_to_raw16(pid),
+                        "aname": alias_name[:200],
+                        "nalias": norm_alias[:200],
+                    },
+                )
+            conn.commit()
+        return ProductAliasResponse(
+            id=aid,
+            product_id=pid,
+            canonical_name=canonical_name,
+            alias_name=alias_name,
+        )
+
+    def insert_sales_chunk(
+        self, restaurant_id: UUID, rows: list[CleanSalesRow], *, session_id: UUID | None = None
+    ) -> int:
+        if not rows:
+            return 0
+        rest_raw = uuid_to_raw16(restaurant_id)
+        inserted = 0
+        with self._ctx(restaurant_id, session_id) as conn:
+            with conn.cursor() as cur:
+                for row in rows:
+                    cur.execute(
+                        """
+                        INSERT INTO RIP_OWNER.v_sales_unified (
+                            id, restaurant_id, branch_name, order_ref, deterministic_hash,
+                            business_date, sold_at, item_name, category, quantity,
+                            unit_price, total_sales, cost, original_currency,
+                            exchange_rate, base_unit_price, base_total_sales, base_cost,
+                            staff_name, source_channel, extra_data
+                        ) VALUES (
+                            :sid, :rid, :bname, :oref, :dhash,
+                            :bdate, :sat, :iname, :cat, :qty,
+                            :up, :ts, :cost, :cur,
+                            :fx, :bup, :bts, :bcost,
+                            :staff, :src, :extra
+                        )
+                        """,
+                        {
+                            "sid": uuid_to_raw16(uuid7()),
+                            "rid": rest_raw,
+                            "bname": row.branch_name,
+                            "oref": row.order_ref,
+                            "dhash": row.deterministic_hash,
+                            "bdate": row.business_date,
+                            "sat": row.sold_at,
+                            "iname": row.item_name,
+                            "cat": row.category,
+                            "qty": row.quantity,
+                            "up": row.unit_price,
+                            "ts": row.total_sales,
+                            "cost": row.cost,
+                            "cur": row.original_currency,
+                            "fx": row.exchange_rate,
+                            "bup": row.base_unit_price,
+                            "bts": row.base_total_sales,
+                            "bcost": row.base_cost,
+                            "staff": row.staff_name,
+                            "src": "import",
+                            "extra": row.extra_data_json,
+                        },
+                    )
+                    inserted += 1
+            conn.commit()
+        return inserted
+
+    def insert_data_quality_issues(
+        self,
+        restaurant_id: UUID,
+        job_id: UUID | None,
+        issues: list[DataQualityIssueRecord],
+        *,
+        session_id: UUID | None = None,
+    ) -> None:
+        if not issues:
+            return
+        rest_raw = uuid_to_raw16(restaurant_id)
+        job_raw = uuid_to_raw16(job_id) if job_id else None
+        with self._ctx(restaurant_id, session_id) as conn:
+            with conn.cursor() as cur:
+                for iss in issues:
+                    cur.execute(
+                        """
+                        INSERT INTO RIP_OWNER.v_data_quality_issues (
+                            id, restaurant_id, ingestion_job_id, row_number,
+                            issue_code, severity, raw_row_json, message_ar, message_en
+                        ) VALUES (
+                            :did, :rid, :jid, :rnum, :code, :sev, :rjson, :mar, :men
+                        )
+                        """,
+                        {
+                            "did": uuid_to_raw16(uuid7()),
+                            "rid": rest_raw,
+                            "jid": job_raw,
+                            "rnum": iss.row_number,
+                            "code": iss.issue_code,
+                            "sev": iss.severity,
+                            "rjson": json.dumps(iss.raw_row, ensure_ascii=False),
+                            "mar": iss.message_ar[:500],
+                            "men": iss.message_en[:500],
+                        },
+                    )
+            conn.commit()
+
+    def list_data_quality_issues(
+        self, session_id: UUID, job_id: UUID, limit: int, offset: int
+    ) -> list[DataQualityIssueItem]:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, ingestion_job_id, row_number, issue_code, severity,
+                           message_ar, message_en, raw_row_json, resolved_at, created_at
+                    FROM RIP_OWNER.v_data_quality_issues
+                    WHERE ingestion_job_id = :jid
+                    ORDER BY row_number ASC
                     OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
                     """,
-                    {"dtype": dataset_type, "off": offset, "lim": limit},
+                    {"jid": uuid_to_raw16(job_id), "off": offset, "lim": limit},
+                )
+                return [self._map_issue_row(r) for r in cur.fetchall()]
+
+    def get_unresolved_fx_issues(
+        self, session_id: UUID, job_id: UUID
+    ) -> list[DataQualityIssueItem]:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, ingestion_job_id, row_number, issue_code, severity,
+                           message_ar, message_en, raw_row_json, resolved_at, created_at
+                    FROM RIP_OWNER.v_data_quality_issues
+                    WHERE ingestion_job_id = :jid
+                      AND issue_code = 'MISSING_FX_RATE'
+                      AND resolved_at IS NULL
+                    ORDER BY row_number ASC
+                    """,
+                    {"jid": uuid_to_raw16(job_id)},
+                )
+                return [self._map_issue_row(r) for r in cur.fetchall()]
+
+    def _map_issue_row(self, row: tuple[Any, ...]) -> DataQualityIssueItem:
+        raw_json = row[7].read() if hasattr(row[7], "read") else row[7]
+        return DataQualityIssueItem(
+            id=raw16_to_uuid(row[0]),
+            ingestion_job_id=raw16_to_uuid(row[1]) if row[1] else None,
+            row_number=int(row[2]),
+            issue_code=str(row[3]),
+            severity=row[4],
+            message_ar=str(row[5]),
+            message_en=str(row[6]),
+            raw_row=json.loads(str(raw_json)) if raw_json else None,
+            resolved_at=row[8],
+            created_at=row[9],
+        )
+
+    def mark_issue_resolved(self, session_id: UUID, issue_id: UUID) -> None:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE RIP_OWNER.v_data_quality_issues "
+                    "SET resolved_at = SYSTIMESTAMP, updated_at = SYSTIMESTAMP "
+                    "WHERE id = :iid",
+                    {"iid": uuid_to_raw16(issue_id)},
+                )
+            conn.commit()
+
+    # --- Stage 4B ---
+
+    def upsert_inventory_item(
+        self,
+        *,
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        item_name: str,
+        unit: str,
+        current_qty: Decimal,
+        reorder_threshold: Decimal,
+        last_cost: Decimal | None,
+        source_channel: str,
+        reference_id: UUID | None = None,
+    ) -> InventoryItemResponse:
+        pid = self.resolve_or_create_product(restaurant_id, item_name, session_id=session_id)
+        rest_raw = uuid_to_raw16(restaurant_id)
+        with self._ctx(restaurant_id, session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, current_qty FROM RIP_OWNER.v_inventory "
+                    "WHERE product_id = :pid FETCH FIRST 1 ROWS ONLY",
+                    {"pid": uuid_to_raw16(pid)},
+                )
+                row = cur.fetchone()
+                if row:
+                    inv_id = raw16_to_uuid(row[0])
+                    prev_qty = Decimal(str(row[1]))
+                    delta = current_qty - prev_qty
+                    cur.execute(
+                        """
+                        UPDATE RIP_OWNER.v_inventory
+                        SET item_name = :iname, unit = :unit, current_qty = :qty,
+                            reorder_threshold = :thr, last_cost = COALESCE(:lcost, last_cost),
+                            updated_at = SYSTIMESTAMP
+                        WHERE id = :iid
+                        """,
+                        {
+                            "iname": item_name[:200],
+                            "unit": unit[:50],
+                            "qty": current_qty,
+                            "thr": reorder_threshold,
+                            "lcost": last_cost,
+                            "iid": row[0],
+                        },
+                    )
+                else:
+                    inv_id = uuid7()
+                    delta = current_qty
+                    cur.execute(
+                        """
+                        INSERT INTO RIP_OWNER.v_inventory (
+                            id, restaurant_id, product_id, item_name, unit,
+                            current_qty, reorder_threshold, last_cost
+                        ) VALUES (:iid, :rid, :pid, :iname, :unit, :qty, :thr, :lcost)
+                        """,
+                        {
+                            "iid": uuid_to_raw16(inv_id),
+                            "rid": rest_raw,
+                            "pid": uuid_to_raw16(pid),
+                            "iname": item_name[:200],
+                            "unit": unit[:50],
+                            "qty": current_qty,
+                            "thr": reorder_threshold,
+                            "lcost": last_cost,
+                        },
+                    )
+                mov_type = (
+                    "import"
+                    if source_channel == "import"
+                    else ("api_sync" if source_channel == "api" else "adjustment")
+                )
+                cur.execute(
+                    """
+                    INSERT INTO RIP_OWNER.v_inventory_movements (
+                        id, restaurant_id, inventory_id, product_id, movement_type,
+                        qty_delta, balance_after, unit_cost, source_channel, reference_id
+                    ) VALUES (
+                        :mid, :rid, :iid, :pid, :mtype, :delta, :bal, :ucost, :src, :ref
+                    )
+                    """,
+                    {
+                        "mid": uuid_to_raw16(uuid7()),
+                        "rid": rest_raw,
+                        "iid": uuid_to_raw16(inv_id),
+                        "pid": uuid_to_raw16(pid),
+                        "mtype": mov_type,
+                        "delta": delta,
+                        "bal": current_qty,
+                        "ucost": last_cost,
+                        "src": source_channel,
+                        "ref": uuid_to_raw16(reference_id) if reference_id else None,
+                    },
+                )
+            conn.commit()
+        return InventoryItemResponse(
+            id=inv_id,
+            item_name=item_name,
+            normalized_name=normalize_product_name(item_name),
+            unit=unit,
+            current_qty=current_qty,
+            reorder_threshold=reorder_threshold,
+            last_cost=last_cost,
+            alert_active=reorder_threshold > 0 and current_qty <= reorder_threshold,
+        )
+
+    def list_inventory_items(
+        self, session_id: UUID, limit: int, offset: int
+    ) -> list[InventoryItemResponse]:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, item_name, unit, current_qty, reorder_threshold,
+                           last_cost, alert_active
+                    FROM RIP_OWNER.v_inventory
+                    ORDER BY item_name ASC
+                    OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
+                    """,
+                    {"off": offset, "lim": limit},
                 )
                 return [
-                    ColumnMappingRecord(
+                    InventoryItemResponse(
                         id=raw16_to_uuid(r[0]),
-                        restaurant_id=raw16_to_uuid(r[1]),
-                        dataset_type=str(r[2]),
-                        profile_name=str(r[3]),
-                        header_fingerprint=str(r[4]),
-                        mapping_json=_read_clob(r[5]) or "{}",
-                        is_default=int(r[6]) == 1,
+                        item_name=str(r[1]),
+                        normalized_name=normalize_product_name(str(r[1])),
+                        unit=str(r[2]),
+                        current_qty=Decimal(str(r[3])),
+                        reorder_threshold=Decimal(str(r[4])),
+                        last_cost=to_money(Decimal(str(r[5]))) if r[5] is not None else None,
+                        alert_active=bool(r[6]),
                     )
                     for r in cur.fetchall()
                 ]
 
-    def get_column_mapping_by_id(
-        self,
-        mapping_id: UUID,
-        restaurant_id: UUID,
-        *,
-        session_id: UUID | None = None,
-    ) -> ColumnMappingRecord | None:
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, restaurant_id, dataset_type, profile_name,
-                           header_fingerprint, mapping_json, is_default
-                    FROM RIP_OWNER.v_column_mappings
-                    WHERE id = :cmid
-                    """,
-                    {"cmid": uuid_to_raw16(mapping_id)},
-                )
-                r = cur.fetchone()
-                if r is None:
-                    return None
-                return ColumnMappingRecord(
-                    id=raw16_to_uuid(r[0]),
-                    restaurant_id=raw16_to_uuid(r[1]),
-                    dataset_type=str(r[2]),
-                    profile_name=str(r[3]),
-                    header_fingerprint=str(r[4]),
-                    mapping_json=_read_clob(r[5]) or "{}",
-                    is_default=int(r[6]) == 1,
-                )
-
-    def get_exchange_rates_for_restaurant(
-        self,
-        restaurant_id: UUID,
-        base_currency: CurrencyCode,
-        *,
-        session_id: UUID | None = None,
-    ) -> dict[tuple[str, date], Decimal]:
-        """Return {(from_currency, effective_date): rate}; tenant override beats global (ARC-22)."""
-        rates: dict[tuple[str, date], Decimal] = {}
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-            with conn.cursor() as cur:
-                # Global rows (restaurant_id IS NULL) ordered first so tenant overrides overwrite
-                cur.execute(
-                    """
-                    SELECT from_currency, effective_date, rate
-                    FROM RIP_OWNER.v_exchange_rates
-                    WHERE to_currency = :to_cur
-                    ORDER BY CASE WHEN restaurant_id IS NULL THEN 0 ELSE 1 END,
-                             effective_date ASC
-                    """,
-                    {"to_cur": base_currency},
-                )
-                for row in cur.fetchall():
-                    eff = row[1].date() if isinstance(row[1], datetime) else row[1]
-                    rates[(str(row[0]).upper(), eff)] = _to_dec(row[2])
-        return rates
-
-    def upsert_tenant_exchange_rate(
+    def add_product_cost(
         self,
         *,
+        session_id: UUID | None,
         restaurant_id: UUID,
-        from_currency: CurrencyCode,
-        to_currency: CurrencyCode,
-        rate: Decimal,
+        item_name: str,
+        unit_cost: Decimal,
         effective_date: date,
-        session_id: UUID | None = None,
-    ) -> UUID:
-        fx_id = uuid7()
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+        source_channel: str,
+    ) -> ProductCostResponse:
+        pid = self.resolve_or_create_product(restaurant_id, item_name, session_id=session_id)
+        cid = uuid7()
+        with self._ctx(restaurant_id, session_id) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO RIP_OWNER.v_tenant_exchange_rates (
-                        id, restaurant_id, from_currency, to_currency, rate, effective_date
-                    ) VALUES (:fid, :rid, :fc, :tc, :rt, :ed)
+                    INSERT INTO RIP_OWNER.v_product_costs (
+                        id, restaurant_id, product_id, unit_cost, effective_date, source_channel
+                    ) VALUES (:cid, :rid, :pid, :ucost, :edate, :src)
                     """,
                     {
-                        "fid": uuid_to_raw16(fx_id),
+                        "cid": uuid_to_raw16(cid),
                         "rid": uuid_to_raw16(restaurant_id),
-                        "fc": from_currency,
-                        "tc": to_currency,
-                        "rt": rate,
-                        "ed": effective_date,
+                        "pid": uuid_to_raw16(pid),
+                        "ucost": to_money(unit_cost),
+                        "edate": effective_date,
+                        "src": source_channel,
                     },
                 )
             conn.commit()
-        return fx_id
+        return ProductCostResponse(
+            id=cid,
+            product_id=pid,
+            item_name=item_name,
+            unit_cost=to_money(unit_cost),
+            effective_date=effective_date,
+            source_channel=source_channel,
+        )
 
-    def get_existing_sales_hashes(
+    def create_expense(
         self,
-        restaurant_id: UUID,
-        hashes: Sequence[str],
         *,
-        session_id: UUID | None = None,
-    ) -> set[str]:
-        if not hashes:
-            return set()
-        found: set[str] = set()
-        with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        expense_date: date,
+        category: str,
+        description: str | None,
+        amount: Decimal,
+        currency: str,
+        exchange_rate: Decimal,
+        base_amount: Decimal,
+        source_channel: str,
+        external_id: str | None,
+    ) -> ExpenseResponse | None:
+        eid = uuid7()
+        with self._ctx(restaurant_id, session_id) as conn:
             with conn.cursor() as cur:
-                for start in range(0, len(hashes), 500):
-                    batch = list(hashes[start : start + 500])
+                if external_id:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM RIP_OWNER.v_expenses WHERE external_id = :ext",
+                        {"ext": external_id},
+                    )
+                    if int(cur.fetchone()[0]) > 0:
+                        return None
+                cur.execute(
+                    """
+                    INSERT INTO RIP_OWNER.v_expenses (
+                        id, restaurant_id, expense_date, category, description,
+                        amount, original_currency, exchange_rate, base_amount,
+                        source_channel, external_id
+                    ) VALUES (
+                        :eid, :rid, :edate, :cat, :descr,
+                        :amt, :cur, :fx, :bamt, :src, :ext
+                    )
+                    """,
+                    {
+                        "eid": uuid_to_raw16(eid),
+                        "rid": uuid_to_raw16(restaurant_id),
+                        "edate": expense_date,
+                        "cat": category[:120],
+                        "descr": description[:500] if description else None,
+                        "amt": to_money(amount),
+                        "cur": currency,
+                        "fx": exchange_rate,
+                        "bamt": to_money(base_amount),
+                        "src": source_channel,
+                        "ext": external_id,
+                    },
+                )
+            conn.commit()
+        return ExpenseResponse(
+            id=eid,
+            expense_date=expense_date,
+            category=category,
+            description=description,
+            amount=to_money(amount),
+            original_currency=currency,
+            exchange_rate=exchange_rate,
+            base_amount=to_money(base_amount),
+            source_channel=source_channel,
+        )
+
+    def create_purchase_invoice(
+        self,
+        *,
+        session_id: UUID | None,
+        restaurant_id: UUID,
+        invoice_number: str,
+        supplier_name: str | None,
+        invoice_date: date,
+        currency: str,
+        exchange_rate: Decimal,
+        items: list[PurchaseInvoiceLineInput],
+        post_immediately: bool,
+        source_channel: str,
+        external_id: str | None,
+    ) -> PurchaseInvoiceResponse | None:
+        pi_id = uuid7()
+        rest_raw = uuid_to_raw16(restaurant_id)
+        total_amount = to_money(
+            sum((to_money(it.quantity * it.unit_cost) for it in items), Decimal("0"))
+        )
+        base_total = to_money(total_amount * exchange_rate)
+        status: str = "posted" if post_immediately else "draft"
+
+        with self._ctx(restaurant_id, session_id) as conn:
+            with conn.cursor() as cur:
+                if external_id:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM RIP_OWNER.v_purchase_invoices "
+                        "WHERE external_id = :ext",
+                        {"ext": external_id},
+                    )
+                    if int(cur.fetchone()[0]) > 0:
+                        return None
+                cur.execute(
+                    """
+                    INSERT INTO RIP_OWNER.v_purchase_invoices (
+                        id, restaurant_id, invoice_number, supplier_name, invoice_date,
+                        total_amount, original_currency, exchange_rate, base_total_amount,
+                        status, posted_at, external_id
+                    ) VALUES (
+                        :piid, :rid, :inum, :sup, :idate,
+                        :tot, :cur, :fx, :btot, :st, :pat, :ext
+                    )
+                    """,
+                    {
+                        "piid": uuid_to_raw16(pi_id),
+                        "rid": rest_raw,
+                        "inum": invoice_number[:100],
+                        "sup": supplier_name[:200] if supplier_name else None,
+                        "idate": invoice_date,
+                        "tot": total_amount,
+                        "cur": currency,
+                        "fx": exchange_rate,
+                        "btot": base_total,
+                        "st": status,
+                        "pat": datetime.now(UTC) if post_immediately else None,
+                        "ext": external_id,
+                    },
+                )
+                for line in items:
+                    pid = self.resolve_or_create_product(
+                        restaurant_id, line.item_name, session_id=session_id
+                    )
+                    line_total = to_money(line.quantity * line.unit_cost)
                     cur.execute(
                         """
-                        SELECT s.deterministic_hash
-                        FROM RIP_OWNER.v_sales_unified s
-                        JOIN JSON_TABLE(
-                            :batch_json, '$[*]'
-                            COLUMNS (h VARCHAR2(64) PATH '$')
-                        ) jt ON s.deterministic_hash = jt.h
+                        INSERT INTO RIP_OWNER.v_purchase_invoice_items (
+                            id, restaurant_id, purchase_invoice_id, product_id,
+                            item_name, quantity, unit_cost, line_total
+                        ) VALUES (:liid, :rid, :piid, :pid, :iname, :qty, :ucost, :ltot)
                         """,
-                        {"batch_json": json.dumps(batch)},
+                        {
+                            "liid": uuid_to_raw16(uuid7()),
+                            "rid": rest_raw,
+                            "piid": uuid_to_raw16(pi_id),
+                            "pid": uuid_to_raw16(pid),
+                            "iname": line.item_name[:200],
+                            "qty": line.quantity,
+                            "ucost": to_money(line.unit_cost),
+                            "ltot": line_total,
+                        },
                     )
-                    for row in cur.fetchall():
-                        found.add(str(row[0]))
-        return found
-
-    def insert_sales_rows_idempotent(
-        self,
-        restaurant_id: UUID,
-        rows: Sequence[CanonicalSalesRow],
-        *,
-        source_channel: str = "import",
-        session_id: UUID | None = None,
-    ) -> tuple[int, int]:
-        """Insert cleaned sales rows idempotently via deterministic_hash (ETL-10)."""
-        if not rows:
-            return 0, 0
-        hashes = [r.deterministic_hash for r in rows]
-        existing = self.get_existing_sales_hashes(restaurant_id, hashes, session_id=session_id)
-        to_insert: list[dict[str, Any]] = []
-        skipped = 0
-        for row in rows:
-            if row.deterministic_hash in existing:
-                skipped += 1
-                continue
-            existing.add(row.deterministic_hash)
-            to_insert.append(
-                {
-                    "sid": uuid_to_raw16(uuid7()),
-                    "rid": uuid_to_raw16(restaurant_id),
-                    "bname": row.branch_name,
-                    "dhash": row.deterministic_hash,
-                    "bdate": row.business_date,
-                    "sat": row.sold_at,
-                    "iname": row.item_name,
-                    "cat": row.category,
-                    "qty": row.quantity,
-                    "uprice": row.unit_price,
-                    "tsales": row.total_sales,
-                    "cost": row.cost,
-                    "ocur": row.original_currency,
-                    "fx": row.exchange_rate,
-                    "buprice": row.base_unit_price,
-                    "btsales": row.base_total_sales,
-                    "bcost": row.base_cost,
-                    "sname": row.staff_name,
-                    "src": source_channel,
-                    "extra": json.dumps(row.extra_data, ensure_ascii=False)
-                    if row.extra_data
-                    else None,
-                }
-            )
-        if to_insert:
-            with self._conn(restaurant_id=restaurant_id, session_id=session_id) as conn:
-                with conn.cursor() as cur:
-                    cur.executemany(
-                        """
-                        INSERT INTO RIP_OWNER.v_sales_unified (
-                            id, restaurant_id, branch_name, deterministic_hash,
-                            business_date, sold_at, item_name, category, quantity,
-                            unit_price, total_sales, cost, original_currency,
-                            exchange_rate, base_unit_price, base_total_sales,
-                            base_cost, staff_name, source_channel, extra_data
-                        ) VALUES (
-                            :sid, :rid, :bname, :dhash, :bdate, :sat, :iname, :cat,
-                            :qty, :uprice, :tsales, :cost, :ocur, :fx, :buprice,
-                            :btsales, :bcost, :sname, :src, :extra
+                    if post_immediately:
+                        base_ucost = to_money(line.unit_cost * exchange_rate)
+                        # Update inventory balance and log movement (ETL-20, ETL-23)
+                        cur.execute(
+                            "SELECT id, current_qty FROM RIP_OWNER.v_inventory "
+                            "WHERE product_id = :pid FETCH FIRST 1 ROWS ONLY",
+                            {"pid": uuid_to_raw16(pid)},
                         )
-                        """,
-                        to_insert,
+                        inv_row = cur.fetchone()
+                        if inv_row:
+                            inv_id = raw16_to_uuid(inv_row[0])
+                            new_qty = Decimal(str(inv_row[1])) + line.quantity
+                            cur.execute(
+                                "UPDATE RIP_OWNER.v_inventory SET current_qty = :qty, "
+                                "last_cost = :lcost, updated_at = SYSTIMESTAMP WHERE id = :iid",
+                                {"qty": new_qty, "lcost": base_ucost, "iid": inv_row[0]},
+                            )
+                        else:
+                            inv_id = uuid7()
+                            new_qty = line.quantity
+                            cur.execute(
+                                """
+                                INSERT INTO RIP_OWNER.v_inventory (
+                                    id, restaurant_id, product_id, item_name, unit,
+                                    current_qty, reorder_threshold, last_cost
+                                ) VALUES (:iid, :rid, :pid, :iname, N'unit', :qty, 0, :lcost)
+                                """,
+                                {
+                                    "iid": uuid_to_raw16(inv_id),
+                                    "rid": rest_raw,
+                                    "pid": uuid_to_raw16(pid),
+                                    "iname": line.item_name[:200],
+                                    "qty": new_qty,
+                                    "lcost": base_ucost,
+                                },
+                            )
+                        cur.execute(
+                            """
+                            INSERT INTO RIP_OWNER.v_inventory_movements (
+                                id, restaurant_id, inventory_id, product_id, movement_type,
+                                qty_delta, balance_after, unit_cost, source_channel, reference_id
+                            ) VALUES (
+                                :mid, :rid, :iid, :pid, 'purchase', :delta, :bal,
+                                :ucost, 'purchase', :ref
+                            )
+                            """,
+                            {
+                                "mid": uuid_to_raw16(uuid7()),
+                                "rid": rest_raw,
+                                "iid": uuid_to_raw16(inv_id),
+                                "pid": uuid_to_raw16(pid),
+                                "delta": line.quantity,
+                                "bal": new_qty,
+                                "ucost": base_ucost,
+                                "ref": uuid_to_raw16(pi_id),
+                            },
+                        )
+                        cur.execute(
+                            """
+                            INSERT INTO RIP_OWNER.v_product_costs (
+                                id, restaurant_id, product_id, unit_cost,
+                                effective_date, source_channel
+                            ) VALUES (:cid, :rid, :pid, :ucost, :edate, 'purchase')
+                            """,
+                            {
+                                "cid": uuid_to_raw16(uuid7()),
+                                "rid": rest_raw,
+                                "pid": uuid_to_raw16(pid),
+                                "ucost": base_ucost,
+                                "edate": invoice_date,
+                            },
+                        )
+            conn.commit()
+        return PurchaseInvoiceResponse(
+            id=pi_id,
+            invoice_number=invoice_number,
+            supplier_name=supplier_name,
+            invoice_date=invoice_date,
+            total_amount=total_amount,
+            base_total_amount=base_total,
+            original_currency=currency,
+            status="posted" if post_immediately else "draft",
+            items_count=len(items),
+        )
+
+    # --- Stage 5 ---
+
+    def list_sales_for_period(
+        self, session_id: UUID, start_date: date, end_date: date
+    ) -> list[SaleAnalyticsRow]:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT business_date, sold_at, item_name, category, quantity,
+                           unit_price, total_sales, cost, base_total_sales, base_cost, product_id
+                    FROM RIP_OWNER.v_sales_unified
+                    WHERE business_date BETWEEN :sd AND :ed
+                    ORDER BY business_date ASC, sold_at ASC
+                    """,
+                    {"sd": start_date, "ed": end_date},
+                )
+                out: list[SaleAnalyticsRow] = []
+                for r in cur.fetchall():
+                    bdate = r[0].date() if isinstance(r[0], datetime) else r[0]
+                    out.append(
+                        SaleAnalyticsRow(
+                            business_date=bdate,
+                            sold_at=r[1],
+                            item_name=str(r[2]),
+                            category=str(r[3]) if r[3] is not None else None,
+                            quantity=Decimal(str(r[4])),
+                            unit_price=to_money(Decimal(str(r[5]))),
+                            total_sales=to_money(Decimal(str(r[6]))),
+                            cost=to_money(Decimal(str(r[7]))) if r[7] is not None else None,
+                            base_total_sales=to_money(Decimal(str(r[8]))),
+                            base_cost=to_money(Decimal(str(r[9]))) if r[9] is not None else None,
+                            product_id=raw16_to_uuid(r[10]) if r[10] else None,
+                        )
                     )
-                conn.commit()
-        return len(to_insert), skipped
+                return out
+
+    def list_product_costs(self, session_id: UUID) -> list[ProductCostEntry]:
+        with self._pool.acquire_tenant_connection(session_id) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT product_id, unit_cost, effective_date
+                    FROM RIP_OWNER.v_product_costs
+                    ORDER BY effective_date DESC
+                    """
+                )
+                return [
+                    ProductCostEntry(
+                        product_id=raw16_to_uuid(r[0]),
+                        unit_cost=to_money(Decimal(str(r[1]))),
+                        effective_date=r[2].date() if isinstance(r[2], datetime) else r[2],
+                    )
+                    for r in cur.fetchall()
+                ]

@@ -1,6 +1,6 @@
 # RIP — Master Project & AI Continuation Handoff Guide (Stages 1–10)
 
-> **Purpose:** This document is a complete technical handoff for an AI coding assistant continuing development of the **Restaurant Intelligence Platform (RIP)** from its current stopping point (**Stages 1–3 implemented in code/SQL, pending live Docker/Oracle/Redis verification; Stages 4–10 not started**).
+> **Purpose:** This document is a complete technical handoff for an AI coding assistant continuing development of the **Restaurant Intelligence Platform (RIP)** from its current stopping point (**Stages 1–6 implemented in code/SQL with 38/38 unit/security/ML tests passing, pending live Docker/Oracle/Redis verification; Stages 7–10 not started**).
 
 ---
 
@@ -10,7 +10,7 @@
 * **Authoritative Constitution:** `docs/PROJECT_RULES.md` (`2.0 FINAL`).
   * *Note:* Root `PROJECT_RULES_FINAL.md` is the pre-`OPEN-01` copy; `docs/PROJECT_RULES.md` adds Owner Decision **`D-08`** (`ADR-0004`) resolving `OPEN-01` (login identifier = `email` via FastAPI). Always treat `docs/PROJECT_RULES.md` as supreme.
 * **Live Progress Tracker:** `docs/PROGRESS.md` (identical to root `progress_10_stages.md`).
-* **Architecture & Specs:** `docs/architecture.md`, `docs/REQUIREMENTS.md`, `docs/openapi.json`, `docs/data_dictionary.md`, `docs/permissions_matrix.md`, `docs/definer_rights_audit.md`, and `docs/adr/0001`–`0004`.
+* **Architecture & Specs:** `docs/architecture.md`, `docs/REQUIREMENTS.md`, `docs/openapi.json`, `docs/data_dictionary.md`, `docs/permissions_matrix.md`, `docs/definer_rights_audit.md`, `docs/insights_methodology.md`, and `docs/adr/0001`–`0004`.
 
 ### Reconciling the 10-Stage Tracker vs. 13 Constitutional Phases
 `docs/PROJECT_RULES.md` §19 defines 13 granular phases (`P1`–`P13`), while `docs/PROGRESS.md` consolidates them into **10 execution stages**:
@@ -20,9 +20,9 @@
 | **Stage 1** | `P1` — Foundation & Infrastructure | 🟠 Under Review / 🟡 Testing (awaiting Docker) |
 | **Stage 2** | `P2` — Oracle Database & Tenant Isolation | 🟠 Under Review / 🟡 Testing (static pass; live Oracle pending) |
 | **Stage 3** | `P3` — FastAPI Security & Authentication | 🟠 Under Review / 🟡 Testing (unit/mock pass; live Oracle/Redis pending) |
-| **Stage 4 (4A + 4B)** | `P4` — Data Pipeline & Reconciliation (ETL) | ⬜ Not Started |
-| **Stage 5** | `P5` (Analytics & Charts) + `P11` (Algorithms Module) | ⬜ Not Started |
-| **Stage 6** | `P6` (ML Models) + `P7` (Smart Offers Engine) | ⬜ Not Started |
+| **Stage 4 (4A + 4B)** | `P4` — Data Pipeline & Reconciliation (ETL) | 🟠 Under Review / 🟡 Testing (unit/mock pass; live Oracle/Arq pending) |
+| **Stage 5** | `P5` (Analytics & Charts) + `P11` (Algorithms Module) | 🟠 Under Review / 🟡 Testing (unit/Pandas/SQL-parity pass; live Oracle pending) |
+| **Stage 6** | `P6` (ML Models) + `P7` (Smart Offers Engine) | 🟠 Under Review / 🟡 Testing (unit/ML/offers pass; API contract frozen `0.6.0`; live Oracle pending) |
 | **Stage 7** | `P9` — Oracle APEX Web Dashboard (`RIP_APEX`) | ⬜ Not Started |
 | **Stage 8** | `P10` — Flutter Mobile App | ⬜ Not Started |
 | **Stage 9** | `P8` (Temporary Laravel Gateway) + `P12` (Hardening & Demo) | ⬜ Not Started |
@@ -79,9 +79,8 @@
     * `0004-login-identifier-email-open-01.md`
   * Tooling config: `pyproject.toml` (`ruff`, `mypy` strict, `pytest`), `ai_service_fastapi/requirements.txt` (pinned versions).
 * **What Is Incomplete / Missing in Stage 1:**
-  1. **Missing `.env.example`:** Referenced in `README.md` (`cp .env.example .env`) and `INF-03`, but **not present** in `RIP.zip`. Must be created (documenting `ORACLE_SYS_PASSWORD`, `ORACLE_APP_PASSWORD`, `ORACLE_JOBS_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET_V1`, etc., with no real secrets).
-  2. **Missing CI workflow (`.github/workflows/...`):** `PROGRESS.md` checked `[x]` for GitHub Actions CI, but `.github/` is absent from the archive. Verify/recreate if needed (`INF-07`).
-  3. **Pending Live Checks (`PRO-07`, `INF-05`, `OPEN-02`):** Booting Docker Compose cleanly offline, confirming `APEX RTL / Dark Mode` + Network ACL, and recording idle/loaded memory & CPU measurements to resolve `OPEN-02`.
+  1. **`.env.example` & CI workflow (`.github/workflows/ci.yml`):** Already present in the repository (`INF-03` & `INF-07` static files complete).
+  2. **Pending Live Checks (`PRO-07`, `INF-05`, `OPEN-02`) — *[DEFERRED BY OWNER]*:** Booting Docker Compose cleanly offline, confirming `APEX RTL / Dark Mode` + Network ACL, and recording idle/loaded memory & CPU measurements (`docs/resource_measurement_report.md`) to resolve `OPEN-02`. Owner directed on 2026-12-26 to defer Docker/live-container verification for now and proceed with code implementation.
 
 ---
 
@@ -104,10 +103,11 @@
     * `pkg_inventory_alerts.sql` — stock threshold alerts with 24h deduplication (`UX-06`) & `DBMS_SCHEDULER` job (`DB-12`).
   * **Migration Runner & Audits:** `scripts/db_migrate.py` (migrations `001`–`006` for Stage 2 + `007`–`009` for Stage 3, SHA-256 checksums, `upgrade`/`rollback`/`status`), `docs/definer_rights_audit.md`, `docs/permissions_matrix.md`, `docs/data_dictionary.md`.
   * **Tests:** `oracle_db/tests/ut_tenant_isolation.sql` (`utPLSQL`) and static checks in `tests/unit/test_sql_catalog_static.py` + `tests/unit/test_stage1_and_core.py`.
-* **What Is Pending in Stage 2:**
-  1. Run `python scripts/db_migrate.py upgrade` → `rollback` → `upgrade` against a clean Oracle `FREEPDB1` container (verifying idempotency).
-  2. Execute `oracle_db/tests/ut_tenant_isolation.sql` via `utPLSQL` (`TEN-09`, `DB-08` live catalog verification).
-  3. Verify `DBMS_SCHEDULER` triggers `pkg_inventory_alerts` automatically when stock drops below reorder threshold.
+* **What Is Pending in Stage 2 *(Deferred with Docker)*:**
+  1. **Pre-migration prerequisite:** Run `oracle_db/schema/00_schemas_and_roles.sql` manually as `SYSDBA` (passing the 5 passwords as `&1`..`&5`) before running `scripts/db_migrate.py`, because `db_migrate.py` connects as `RIP_OWNER` and starts at `01_tables.sql`.
+  2. Run `python scripts/db_migrate.py upgrade` → `rollback` → `upgrade` against a clean Oracle `FREEPDB1` container (verifying idempotency).
+  3. Execute `oracle_db/tests/ut_tenant_isolation.sql` via `utPLSQL` (`TEN-09`, `DB-08` live catalog verification). *(Note: `test_cross_tenant_isolation` inserts directly into `RIP_OWNER.restaurants` so it requires `RIP_OWNER`, whereas `test_set_job_tenant_restricted` asserts when `SESSION_USER IN ('RIP_APP', 'RIP_APEX')`; test `RIP_APP` restriction separately.)*
+  4. Verify `DBMS_SCHEDULER` triggers `pkg_inventory_alerts` automatically when stock drops below reorder threshold.
 
 ---
 
@@ -158,7 +158,7 @@
 
 ---
 
-### Stage 4 (`P4`): Data Pipeline & Reconciliation — **NEXT TO IMPLEMENT**
+### Stage 4 (`P4`): Data Pipeline & Reconciliation — *[Implemented (4A + 4B), Pending Live Oracle/Arq]*
 > **Mandatory Split (`PRO-12`):** Complete **4A**, run tests + Stage Report, and **STOP** for owner approval before **4B**.
 
 * **Dependencies:** Stage 3 closed.
@@ -185,7 +185,7 @@
 
 ---
 
-### Stage 5 (`P5` + `P11`): Analytics, Charts & Algorithms Module
+### Stage 5 (`P5` + `P11`): Analytics, Charts & Algorithms Module — *[Implemented, Pending Live Oracle]*
 * **Dependencies:** Stage 4 closed. New Tables: None (`DB-15`: calculate KPIs directly from indexed `sales_unified`).
 * **Deliverables:**
   * Analytics service + `/api/v1/analytics` (`ANA-01`–`ANA-04`): total sales, net profit (using `ETL-24` cost priority: sale row `cost` → latest `product_costs` ≤ sale date → gating `ETL-16`), top/bottom items, inventory status, period-over-period comparison (`no_baseline` when missing, zero-division safe), Arabic *"ماذا حدث اليوم؟"* summary templates.
@@ -195,24 +195,24 @@
 
 ---
 
-### Stage 6 (`P6` + `P7`): Classical ML Models & Smart Offers Engine
+### Stage 6 (`P6` + `P7`): Classical ML Models & Smart Offers Engine — *[Implemented, Pending Live Oracle]*
 * **Dependencies:** Stage 5 (+ 4B) closed.
-* **New Table (1):** `offer_feedback` (use `secured_table_template.sql`).
+* **New Table (1):** `offer_feedback` (`oracle_db/schema/05_stage6_ml_offers_tables.sql`, migration `012`).
 * **Deliverables:**
-  * `forecasting.py` (`Linear Regression` daily sales forecast) & `clustering.py` (`K-Means` 3 clusters: star/medium/slow with documented features, normalization, fixed `random_state`; fallback to revenue+qty when cost missing).
+  * `forecasting.py` (`Linear Regression` daily sales forecast) & `clustering.py` (`K-Means` 3 clusters: star/medium/slow with documented features, normalization, fixed `random_state=42`; fallback to revenue+qty when cost missing).
   * Data gate (`AI-03`): require ≥ 30 business days AND ≥ 200 orders (else return remaining days message). Hold-out evaluation logging `MAE` (`AI-04`); suppress low-quality forecasts; return ranges + confidence (`AI-05`).
-  * Document methodology + `rule_version` in `docs/insights_methodology.md` (`AI-07`).
+  * Document methodology + `rule_version` (`v1.0.0`) in `docs/insights_methodology.md` (`AI-07`).
   * `offers_engine.py` + `/api/v1/offers` + `/api/v1/ml/*` (`OFR-01`–`OFR-07`):
     * Combo/slow-stock clearance (requires `stock_qty`) & slump-hour/day offers (`Happy Hour`).
     * **Strict Margin Protection (`OFR-03`):** compute minimum price from cost + `min_margin_pct` (owner-configured, **NO default value**; if cost or `min_margin_pct` is missing, do not suggest discounts).
     * Optional Market Basket (`X+Y`: support ≥ 3%, co_count ≥ 20, lift ≥ 1.2).
     * Every offer stored in `ai_offers` (`new -> viewed -> accepted | rejected | expired`) with computed numeric evidence, confidence, impact range, deduplication key, and `offer_feedback` ("helpful/not helpful").
-  * **Freeze `/api/v1` contract** and finalize `docs/openapi.json` before Stages 7 & 8.
+  * **Freeze `/api/v1` contract** and finalize `docs/openapi.json` (`0.6.0`) before Stages 7 & 8.
 * **Gate:** Documented hold-out `MAE`; zero false positives on random noise (`AI-06`); zero margin-violating discounts; offer lifecycle & feedback tests pass.
 
 ---
 
-### Stage 7 (`P9`): Oracle APEX Web Dashboard (`RIP_APEX`)
+### Stage 7 (`P9`): Oracle APEX Web Dashboard (`RIP_APEX`) — **NEXT TO IMPLEMENT**
 * **Dependencies:** Stage 6 closed (API contract frozen). Strictly separated from Flutter.
 * **Deliverables:**
   * Restaurant APEX App (`RIP_APEX` parsing schema ONLY; `RIP_ADMIN` app is Stage 10).
@@ -273,13 +273,13 @@ When resuming work from this repository, execute in this exact order:
    python scripts/ci_checks.py
    pytest tests/unit tests/security -v
    ```
-3. **Close the Remaining Stage 1–3 Gaps (Before Starting Stage 4):**
-   * Check whether `.env.example` and `.github/workflows/` CI YAML need to be created to satisfy `INF-03` & `INF-07`.
-   * If Docker (`Oracle Free` + `ORDS/APEX` + `Redis`) is available in the target environment:
-     1. Run `docker compose -f infra/docker-compose.yml up -d`.
-     2. Complete `infra/oracle_init/README.md` steps (`FREEPDB1`, ORDS/APEX, ACL, RTL/Dark check) and record resource usage (`INF-05`, resolving `OPEN-02`).
-     3. Run `python scripts/db_migrate.py upgrade`, test rollback & re-upgrade, run `oracle_db/tests/ut_tenant_isolation.sql`, and run `python scripts/bootstrap_admin.py`.
-     4. Add and run live `tests/integration/` tests (real Oracle Pool isolation, Redis fail-closed `503`, `RIP_ADMIN` denial, `DBMS_SCHEDULER` stock alerts).
-     5. Issue formal Stage 1–3 closure reports (`PRO-03`, `PRO-07`) and update `docs/PROGRESS.md`.
-   * If Docker is still unavailable, **explicitly ask the owner** whether they want to set up Docker first to close Stages 1–3 per `PRO-07`, or proceed with building **Stage 4A** (unit-tested locally) while keeping Stages 1–3 open until Docker is available.
-4. **Proceed to Stage 4A Only After Owner Approval (`PRO-04`):** Follow `PRO-02` (≤30-line plan first) and `PRO-12` (deliver 4A and stop before 4B).
+3. **Owner Directive (2026-12-26) — Defer Docker & Focus on Building:**
+   * The owner explicitly instructed to **defer Docker / live Oracle & Redis verification for now** and proceed with building the remaining stages using local Python/unit/security/mocked tests, `ruff`, `mypy`, and `scripts/ci_checks.py`.
+   * Keep Stages 1–6 marked `🟠 قيد المراجعة` / `🟡 جاري الاختبار` in `docs/PROGRESS.md` (do **not** mark `✅ مكتملة` until live Docker integration + `utPLSQL` + ≥85% coverage pass per `PRO-07`).
+   * Baseline coverage check (`2026-12-26`): **38/38** unit & security tests pass (0 `ruff` errors, 0 `mypy` errors across 52 source files, `ci_checks.py` green); Stage 5 & Stage 6 critical modules are at 90%–100% coverage, while Oracle repository adapters (`repository.py`, `etl_repository.py`, `ml_offers_repository.py`) await live Oracle integration tests.
+4. **Proceed to Stage 7 (`RIP_APEX`):** Follow `PRO-02` (≤30-line plan first) and build the Oracle APEX restaurant application (`oracle_db/apex/`, `api_endpoint_config.sql`, `pkg_api_bridge.sql`, custom server-side auth, RTL + Dark Mode).
+5. **When Docker Is Later Available (to close Stages 1–3):**
+   * Run `docker compose -f infra/docker-compose.yml up -d`.
+   * Complete `infra/oracle_init/README.md` steps (`FREEPDB1`, ORDS/APEX, ACL, RTL/Dark check) and record resource usage (`INF-05`, resolving `OPEN-02`).
+   * Execute `00_schemas_and_roles.sql` as `SYSDBA`, then run `python scripts/db_migrate.py upgrade` (plus rollback & re-upgrade), `ut_tenant_isolation.sql`, and `python scripts/bootstrap_admin.py`.
+   * Add and run live `tests/integration/` tests (real Oracle Pool isolation, Redis fail-closed `503`, `RIP_ADMIN` denial, `DBMS_SCHEDULER` stock alerts) and issue formal Stage 1–3 closure reports (`PRO-03`, `PRO-07`).

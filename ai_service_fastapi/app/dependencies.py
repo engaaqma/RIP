@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
 from uuid import UUID
 
-from arq import create_pool
 from fastapi import Depends, Header, Request
 
 from ai_service_fastapi.app.config import Settings
 from ai_service_fastapi.app.core.errors import AppError
 from ai_service_fastapi.app.core.security import JwtService, PasswordService, hash_sha256
-from ai_service_fastapi.app.db.etl_repository import OracleEtlRepository
+from ai_service_fastapi.app.db.etl_repository import ETLRepository, OracleETLRepository
+from ai_service_fastapi.app.db.ml_offers_repository import (
+    MLOffersRepository,
+    OracleMLOffersRepository,
+)
 from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
 from ai_service_fastapi.app.db.repository import (
     AuthRepository,
@@ -24,8 +27,7 @@ from ai_service_fastapi.app.db.repository import (
 from ai_service_fastapi.app.schemas.auth import IntegrationScopeType, RoleType
 from ai_service_fastapi.app.services.auth_service import AuthService
 from ai_service_fastapi.app.services.rate_limiter import RedisSecurityStore
-from ai_service_fastapi.app.services.storage import LocalStorageBackend, StorageBackend
-from ai_service_fastapi.app.workers.sales_etl_worker import _redis_settings_from_url
+from ai_service_fastapi.app.services.storage_backend import LocalStorageBackend, StorageBackend
 
 
 @dataclass(frozen=True)
@@ -50,36 +52,34 @@ def get_auth_repo(request: Request) -> AuthRepository:
     return OracleAuthRepository(get_oracle_pool(request))
 
 
-def get_etl_repo(request: Request) -> OracleEtlRepository:
+def get_etl_repo(request: Request) -> ETLRepository:
     override = getattr(request.app.state, "etl_repo", None)
     if override is not None:
         return override  # type: ignore[no-any-return]
-    return OracleEtlRepository(get_oracle_pool(request))
+    return OracleETLRepository(get_oracle_pool(request))
+
+
+def get_ml_offers_repo(request: Request) -> MLOffersRepository:
+    override = getattr(request.app.state, "ml_offers_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return OracleMLOffersRepository(get_oracle_pool(request))
 
 
 def get_storage_backend(request: Request) -> StorageBackend:
     override = getattr(request.app.state, "storage_backend", None)
     if override is not None:
         return override  # type: ignore[no-any-return]
-    cfg: Settings = get_app_settings(request)
-    return LocalStorageBackend(cfg.upload_storage_dir)
+    settings = get_app_settings(request)
+    return LocalStorageBackend(Path(settings.storage_dir))
 
 
-def get_job_enqueuer(request: Request) -> Any:
-    override = getattr(request.app.state, "job_enqueuer", None)
-    if override is not None:
-        return override
-    cfg: Settings = get_app_settings(request)
+JobDispatcher = Callable[[UUID, UUID], Awaitable[None]]
 
-    async def _enqueue(func_name: str, *args: Any) -> str | None:
-        redis_pool = await create_pool(_redis_settings_from_url(cfg.redis_url))
-        try:
-            job = await redis_pool.enqueue_job(func_name, *args)
-            return str(job.job_id) if job is not None else None
-        finally:
-            await redis_pool.close()
 
-    return _enqueue
+def get_job_dispatcher(request: Request) -> JobDispatcher | None:
+    dispatcher: JobDispatcher | None = getattr(request.app.state, "job_dispatcher", None)
+    return dispatcher
 
 
 def get_app_settings(request: Request) -> Settings:

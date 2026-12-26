@@ -1,584 +1,605 @@
-"""Automatic column mapping, header detection, CSV/Excel parsing, and profiles (ETL-01..08)."""
+"""Bilingual column mapping, header detection, CSV encoding/delimiter sniffing, and normalization.
+
+Rules: ETL-01, ETL-02, ETL-03, ETL-05, ETL-06, ETL-07, ETL-13, COD-08.
+"""
 
 from __future__ import annotations
 
 import csv
 import hashlib
 import io
-import json
-from collections.abc import Sequence
+import re
 from dataclasses import dataclass
+from datetime import date, datetime, time
 from typing import Any
 
 import openpyxl
 from rapidfuzz import fuzz
 
+from ai_service_fastapi.app.core.errors import AppError
 from ai_service_fastapi.app.schemas.canonical_schema import (
-    ColumnMappingCandidate,
-    MappingProfile,
+    DATASET_FIELDS,
+    DatasetType,
 )
-from ai_service_fastapi.app.services.data_cleaner import (
-    normalize_arabic_text,
-    parse_date_value,
-    parse_decimal_number,
-    parse_time_value,
-)
-from ai_service_fastapi.app.services.upload_security import sanitize_formula_cell
+from ai_service_fastapi.app.services.upload_security import sanitize_formula_injection
 
-# Arabic & English POS synonym dictionary tailored for Yemen & regional restaurants (ETL-01)
-CANONICAL_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "date": (
-        "date",
-        "order date",
-        "invoice date",
-        "sale date",
-        "sales date",
-        "bill date",
-        "txn date",
-        "transaction date",
-        "created date",
-        "تاريخ",
-        "التاريخ",
-        "تاريخ الفاتورة",
-        "تاريخ الطلب",
-        "تاريخ البيع",
-        "تاريخ العملية",
-        "يوم البيع",
-        "تاريخ السند",
-    ),
-    "item_name": (
-        "item name",
-        "item",
-        "product",
-        "product name",
-        "dish",
-        "dish name",
-        "menu item",
-        "description",
-        "sku name",
-        "اسم الصنف",
-        "الصنف",
-        "اسم المنتج",
-        "المنتج",
-        "اسم الوجبة",
-        "الوجبة",
-        "المادة",
-        "اسم المادة",
-        "البيان",
-        "الطبق",
-    ),
-    "quantity": (
-        "quantity",
-        "qty",
-        "count",
-        "units",
-        "units sold",
-        "sold qty",
-        "order qty",
-        "pcs",
-        "الكمية",
-        "كمية",
-        "العدد",
-        "عدد",
-        "عدد القطع",
-        "الكمية المباعة",
-        "مقدار",
-    ),
-    "unit_price": (
-        "unit price",
-        "price",
-        "item price",
-        "selling price",
-        "sale price",
-        "rate",
-        "unit rate",
-        "سعر الوحدة",
-        "السعر",
-        "سعر البيع",
-        "سعر الصنف",
-        "سعر القطعة",
-        "سعر الحبة",
-        "القيمة المفردة",
-    ),
-    "total_sales": (
-        "total sales",
-        "total",
-        "net total",
-        "grand total",
-        "line total",
-        "total price",
-        "amount",
-        "net amount",
-        "revenue",
-        "sales amount",
-        "subtotal",
-        "الإجمالي",
-        "الاجمالي",
-        "المجموع",
-        "صافي المبيعات",
-        "إجمالي المبيعات",
-        "القيمة الإجمالية",
-        "المبلغ",
-        "صافي الفاتورة",
-        "الإجمالي النهائي",
-        "اجمالي السطر",
-    ),
-    "cost": (
-        "cost",
-        "unit cost",
-        "item cost",
-        "cogs",
-        "purchase price",
-        "cost price",
-        "التكلفة",
-        "تكلفة",
-        "تكلفة الوحدة",
-        "تكلفة الصنف",
-        "سعر التكلفة",
-        "سعر الشراء",
-        "الكلفة",
-    ),
-    "category": (
-        "category",
-        "category name",
-        "group",
-        "product group",
-        "department",
-        "section",
-        "type",
-        "التصنيف",
-        "الفئة",
-        "المجموعة",
-        "القسم",
-        "تصنيف الصنف",
-        "نوع الصنف",
-        "نوع الوجبة",
-    ),
-    "stock_qty": (
-        "stock qty",
-        "stock",
-        "stock on hand",
-        "on hand",
-        "inventory",
-        "inventory qty",
-        "available qty",
-        "balance qty",
-        "remaining qty",
-        "المخزون",
-        "الرصيد",
-        "كمية المخزون",
-        "المتوفر",
-        "الكمية المتوفرة",
-        "رصيد المخزون",
-        "المتبقي",
-        "كمية متاحة",
-    ),
-    "order_time": (
-        "order time",
-        "time",
-        "sale time",
-        "invoice time",
-        "hour",
-        "created time",
-        "وقت الطلب",
-        "الوقت",
-        "وقت الفاتورة",
-        "وقت البيع",
-        "الساعة",
-        "زمن الطلب",
-        "توقيت الطلب",
-    ),
-    "branch": (
-        "branch",
-        "branch name",
-        "store",
-        "store name",
-        "location",
-        "outlet",
-        "shop",
-        "الفرع",
-        "اسم الفرع",
-        "الموقع",
-        "المحل",
-        "نقطة البيع",
-        "الصالة",
-    ),
-    "staff_name": (
-        "staff name",
-        "staff",
-        "cashier",
-        "cashier name",
-        "employee",
-        "employee name",
-        "waiter",
-        "server",
-        "user",
-        "اسم الموظف",
-        "الموظف",
-        "الكاشير",
-        "اسم الكاشير",
-        "النادل",
-        "البائع",
-        "المستخدم",
-        "المسؤول",
-    ),
-}
+CONFIDENCE_THRESHOLD = 0.6
 
-_NORMALIZED_SYNONYMS: dict[str, tuple[str, ...]] = {
-    field: tuple(dict.fromkeys(normalize_arabic_text(s) for s in syns))
-    for field, syns in CANONICAL_SYNONYMS.items()
+_ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_PUNCT_RE = re.compile(r"[^\w\s\u0600-\u06FF]", re.UNICODE)
+_WHITESPACE_RE = re.compile(r"\s+")
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+# Comprehensive bilingual synonyms dictionary (ETL-01, ETL-13)
+FIELD_SYNONYMS: dict[DatasetType, dict[str, tuple[str, ...]]] = {
+    "sales": {
+        "date": (
+            "date",
+            "order date",
+            "sale date",
+            "invoice date",
+            "business date",
+            "created at",
+            "timestamp",
+            "trans date",
+            "تاريخ",
+            "التاريخ",
+            "تاريخ الفاتورة",
+            "تاريخ الطلب",
+            "تاريخ البيع",
+            "يوم العمل",
+        ),
+        "order_time": (
+            "order time",
+            "time",
+            "sale time",
+            "invoice time",
+            "clock",
+            "hour",
+            "الوقت",
+            "وقت الطلب",
+            "وقت الفاتورة",
+            "الساعة",
+        ),
+        "item_name": (
+            "item name",
+            "item",
+            "product",
+            "product name",
+            "menu item",
+            "dish",
+            "description",
+            "الصنف",
+            "اسم الصنف",
+            "المنتج",
+            "اسم المنتج",
+            "الوجبة",
+            "اسم الوجبة",
+            "البند",
+        ),
+        "quantity": (
+            "quantity",
+            "qty",
+            "count",
+            "units",
+            "sold qty",
+            "الكمية",
+            "العدد",
+            "كمية",
+            "الكمية المباعة",
+        ),
+        "unit_price": (
+            "unit price",
+            "price",
+            "item price",
+            "selling price",
+            "rate",
+            "السعر",
+            "سعر الوحدة",
+            "سعر الصنف",
+            "سعر البيع",
+            "السعر الإفرادي",
+        ),
+        "total_sales": (
+            "total sales",
+            "total",
+            "net total",
+            "amount",
+            "line total",
+            "gross sales",
+            "revenue",
+            "subtotal",
+            "الإجمالي",
+            "اجمالي",
+            "المجموع",
+            "إجمالي المبيعات",
+            "صافي المبيعات",
+            "المبلغ",
+            "القيمة",
+        ),
+        "cost": (
+            "cost",
+            "unit cost",
+            "cogs",
+            "cost price",
+            "التكلفة",
+            "سعر التكلفة",
+            "تكلفة الوحدة",
+            "الكلفة",
+        ),
+        "category": (
+            "category",
+            "category name",
+            "group",
+            "department",
+            "section",
+            "التصنيف",
+            "الفئة",
+            "القسم",
+            "المجموعة",
+        ),
+        "stock_qty": (
+            "stock qty",
+            "stock",
+            "stock on hand",
+            "inventory",
+            "on hand",
+            "available qty",
+            "المخزون",
+            "الرصيد",
+            "الكمية المتاحة",
+            "كمية المخزون",
+        ),
+        "branch": (
+            "branch",
+            "branch name",
+            "store",
+            "location",
+            "outlet",
+            "الفرع",
+            "اسم الفرع",
+            "الموقع",
+        ),
+        "staff_name": (
+            "staff name",
+            "cashier",
+            "waiter",
+            "employee",
+            "server",
+            "الموظف",
+            "الكاشير",
+            "اسم الموظف",
+            "البائع",
+        ),
+        "order_ref": (
+            "order ref",
+            "order id",
+            "order no",
+            "invoice no",
+            "receipt no",
+            "bill no",
+            "رقم الطلب",
+            "رقم الفاتورة",
+            "المرجع",
+        ),
+        "currency": (
+            "currency",
+            "curr",
+            "العملة",
+            "عملة",
+        ),
+    },
+    "inventory": {
+        "item_name": ("item name", "item", "product", "ingredient", "اسم الصنف", "الصنف", "المادة"),
+        "current_qty": ("current qty", "qty", "quantity", "stock", "on hand", "الكمية", "الرصيد"),
+        "unit": ("unit", "uom", "الوحدة", "وحدة القياس"),
+        "reorder_threshold": (
+            "reorder threshold",
+            "min qty",
+            "threshold",
+            "reorder level",
+            "حد الطلب",
+            "حد إعادة الطلب",
+            "الحد الأدنى",
+        ),
+        "last_cost": ("last cost", "unit cost", "cost", "التكلفة", "آخر تكلفة"),
+    },
+    "expenses": {
+        "expense_date": ("expense date", "date", "تاريخ المصروف", "التاريخ"),
+        "category": ("category", "expense type", "type", "التصنيف", "نوع المصروف", "البند"),
+        "description": ("description", "notes", "memo", "details", "الوصف", "ملاحظات", "البيان"),
+        "amount": ("amount", "total", "cost", "value", "المبلغ", "القيمة"),
+        "currency": ("currency", "العملة"),
+        "external_id": ("external id", "ref", "reference", "المرجع"),
+    },
+    "purchases": {
+        "invoice_number": (
+            "invoice number",
+            "invoice no",
+            "bill no",
+            "رقم الفاتورة",
+            "فاتورة رقم",
+        ),
+        "invoice_date": ("invoice date", "date", "تاريخ الفاتورة", "التاريخ"),
+        "item_name": ("item name", "item", "product", "الصنف", "اسم الصنف"),
+        "quantity": ("quantity", "qty", "الكمية"),
+        "unit_cost": ("unit cost", "cost", "price", "تكلفة الوحدة", "سعر الشراء", "السعر"),
+        "supplier_name": ("supplier", "supplier name", "vendor", "المورد", "اسم المورد"),
+        "currency": ("currency", "العملة"),
+        "external_id": ("external id", "ref", "المرجع"),
+    },
 }
 
 
 @dataclass(frozen=True)
 class ParsedTable:
-    """Tabular data extracted from CSV or Excel after sheet/header/encoding detection."""
-
     headers: list[str]
     rows: list[list[Any]]
-    header_row_index: int
-    sheet_name: str | None = None
-    available_sheets: list[str] | None = None
-    encoding: str | None = None
-    delimiter: str | None = None
+    header_row_index: int  # 1-based row number in original file
+    sheet_name: str | None
+    encoding: str | None
+    delimiter: str | None
 
 
-def compute_header_fingerprint(headers: Sequence[str]) -> str:
-    """Deterministic SHA-256 fingerprint of normalized header names (ETL-07)."""
-    normalized = [normalize_arabic_text(str(h or "")) for h in headers]
-    canonical_joined = "|".join(h for h in normalized if h)
-    return hashlib.sha256(canonical_joined.encode("utf-8")).hexdigest()
+@dataclass(frozen=True)
+class ColumnMappingCandidate:
+    source_column: str
+    target_field: str | None
+    confidence: float
+    detected_type: str
+    needs_confirmation: bool
 
 
-def detect_csv_encoding_and_delimiter(raw_bytes: bytes) -> tuple[str, str]:
-    """Detect CSV encoding (UTF-8 BOM, UTF-8, Windows-1256) and delimiter (, ; tab) (ETL-06)."""
-    if raw_bytes.startswith(b"\xef\xbb\xbf"):
-        encoding = "utf-8-sig"
-    else:
+def normalize_digits(text: str) -> str:
+    return text.translate(_ARABIC_DIGITS)
+
+
+def normalize_text(text: str) -> str:
+    """Normalize Arabic/English text for matching & fingerprinting (ETL-03)."""
+    cleaned = normalize_digits(text.strip())
+    cleaned = _ARABIC_DIACRITICS.sub("", cleaned)
+    cleaned = (
+        cleaned.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ى", "ي")
+        .replace("ة", "ه")
+        .replace("ؤ", "و")
+        .replace("ئ", "ي")
+        .replace("_", " ")
+    )
+    cleaned = _PUNCT_RE.sub(" ", cleaned.lower())
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
+
+
+def normalize_product_name(name: str) -> str:
+    """Canonical product normalization merging common Arabic spelling variants (ETL-13)."""
+    norm = normalize_text(name)
+    # Common regional consonant variants (e.g. برجر vs برغر, بيتزا vs بتزا)
+    norm = norm.replace("غ", "ج") if "برغ" in norm else norm
+    return norm
+
+
+def compute_header_fingerprint(headers: list[str]) -> str:
+    """Deterministic SHA-256 fingerprint of ordered normalized headers (ETL-07)."""
+    normalized = "|".join(normalize_text(h) for h in headers)
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _detect_csv_encoding_and_delimiter(content: bytes) -> tuple[str, str, str]:
+    encodings = ("utf-8-sig", "utf-8", "cp1256", "cp1252")
+    decoded: str | None = None
+    used_encoding = "utf-8"
+    for enc in encodings:
         try:
-            raw_bytes.decode("utf-8")
-            encoding = "utf-8"
+            decoded = content.decode(enc)
+            used_encoding = enc
+            break
         except UnicodeDecodeError:
-            encoding = "windows-1256"
-
-    sample_text = raw_bytes.decode(encoding, errors="replace")[:8192]
-    lines = [ln for ln in sample_text.splitlines() if ln.strip()][:10]
-    if not lines:
-        return encoding, ","
-
-    scores: dict[str, int] = {}
-    for delim in (",", ";", "\t"):
-        pos_counts = [ln.count(delim) for ln in lines if ln.count(delim) > 0]
-        if not pos_counts:
-            scores[delim] = 0
             continue
-        mode_count = max(set(pos_counts), key=pos_counts.count)
-        consistent = sum(1 for c in pos_counts if c == mode_count)
-        scores[delim] = mode_count * consistent
+    if decoded is None:
+        raise AppError(
+            status_code=400,
+            code="CSV_ENCODING_ERROR",
+            message_ar="تعذر فك ترميز ملف CSV. احفظه بترميز UTF-8 أو Windows-1256 وأعد رفعه.",
+            message_en="Could not decode CSV file. Save as UTF-8 or Windows-1256 and retry.",
+        )
 
-    best = max(scores, key=lambda d: scores[d])
-    return encoding, (best if scores[best] > 0 else ",")
+    sample_lines = [ln for ln in decoded.splitlines()[:10] if ln.strip()]
+    sample_text = "\n".join(sample_lines)
+    delimiter = ","
+    best_count = -1
+    for candidate in (",", ";", "\t"):
+        cnt = sample_text.count(candidate)
+        if cnt > best_count:
+            best_count = cnt
+            delimiter = candidate
+    return decoded, used_encoding, delimiter
 
 
-def _synonym_hit(cell_text: str) -> bool:
-    norm = normalize_arabic_text(cell_text)
-    if not norm:
-        return False
-    for syns in _NORMALIZED_SYNONYMS.values():
-        if norm in syns:
-            return True
-    return False
+def _select_excel_sheet(wb: openpyxl.Workbook, requested_sheet: str | None) -> str:
+    if requested_sheet:
+        if requested_sheet not in wb.sheetnames:
+            raise AppError(
+                status_code=400,
+                code="SHEET_NOT_FOUND",
+                message_ar=f"ورقة العمل '{requested_sheet}' غير موجودة في الملف.",
+                message_en=f"Worksheet '{requested_sheet}' was not found in the workbook.",
+            )
+        return requested_sheet
+
+    non_instruction = [
+        s for s in wb.sheetnames if normalize_text(s) not in {"instructions", "تعليمات", "readme"}
+    ]
+    return str(non_instruction[0] if non_instruction else wb.sheetnames[0])
 
 
-def detect_header_row(rows: Sequence[Sequence[Any]], *, scan_limit: int = 15) -> int:
-    """Identify the true header row index, skipping title/banner/empty rows (ETL-05)."""
-    best_idx = 0
+def _detect_header_row(raw_rows: list[list[Any]]) -> tuple[int, list[str], list[list[Any]]]:
+    """Scan top rows to locate the true table header row (ETL-05)."""
+    best_idx = -1
     best_score = -1.0
+    scan_limit = min(15, len(raw_rows))
 
-    for idx, row in enumerate(rows[:scan_limit]):
+    for idx in range(scan_limit):
+        row = raw_rows[idx]
         non_empty = [str(c).strip() for c in row if c is not None and str(c).strip() != ""]
-        if len(non_empty) < 2:
+        if len(non_empty) < 3:
             continue
-        text_cells = sum(1 for v in non_empty if not v.replace(".", "", 1).isdigit())
-        unique_ratio = len(set(non_empty)) / len(non_empty)
-        synonym_hits = sum(1 for v in non_empty if _synonym_hit(v))
-        score = (synonym_hits * 5.0) + (text_cells * 1.2) + unique_ratio
+        text_cells = sum(1 for c in non_empty if not _is_pure_number(c))
+        # Prefer rows with multiple distinct text headers and a following non-empty data row
+        has_data_below = idx + 1 < len(raw_rows) and any(
+            c is not None and str(c).strip() != "" for c in raw_rows[idx + 1]
+        )
+        score = len(non_empty) * 2.0 + text_cells * 1.5 + (3.0 if has_data_below else 0.0)
         if score > best_score:
             best_score = score
             best_idx = idx
 
-    return best_idx
+    if best_idx < 0:
+        raise AppError(
+            status_code=400,
+            code="NO_HEADER_ROW",
+            message_ar="تعذر العثور على صف ترويسة صالح في الملف المرفوع.",
+            message_en="Could not detect a valid header row in the uploaded file.",
+        )
+
+    raw_header = raw_rows[best_idx]
+    # Trim trailing empty header columns
+    last_non_empty = max(
+        i for i, c in enumerate(raw_header) if c is not None and str(c).strip() != ""
+    )
+    headers: list[str] = []
+    seen_headers: dict[str, int] = {}
+    for col_idx in range(last_non_empty + 1):
+        cell_val = raw_header[col_idx]
+        label = sanitize_formula_injection(
+            str(cell_val).strip() if cell_val is not None else f"column_{col_idx + 1}"
+        )
+        if not label:
+            label = f"column_{col_idx + 1}"
+        if label in seen_headers:
+            seen_headers[label] += 1
+            label = f"{label}_{seen_headers[label]}"
+        else:
+            seen_headers[label] = 1
+        headers.append(label)
+
+    data_rows: list[list[Any]] = []
+    for row in raw_rows[best_idx + 1 :]:
+        padded = list(row[: len(headers)]) + [None] * max(0, len(headers) - len(row))
+        if all(c is None or str(c).strip() == "" for c in padded):
+            continue
+        data_rows.append(padded)
+
+    return best_idx + 1, headers, data_rows
 
 
-def list_excel_sheets(raw_bytes: bytes) -> list[str]:
-    """Return worksheet names from an xlsx archive."""
-    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+def _is_pure_number(text: str) -> bool:
+    cleaned = normalize_digits(text).replace(",", "").strip()
     try:
-        return list(wb.sheetnames)
-    finally:
-        wb.close()
-
-
-def _choose_best_excel_sheet(wb: openpyxl.Workbook, requested: str | None) -> str:
-    names = list(wb.sheetnames)
-    if not names:
-        raise ValueError("Workbook contains no worksheets")
-    if requested:
-        if requested not in names:
-            raise ValueError(f"Requested sheet '{requested}' not found")
-        return requested
-
-    best_name = names[0]
-    best_score = -1
-    for name in names:
-        lower = name.strip().lower()
-        penalty = -100 if lower in ("instructions", "readme", "تعليمات", "الشرح") else 0
-        ws = wb[name]
-        hits = 0
-        non_empty_rows = 0
-        for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
-            if r_idx >= 15:
-                break
-            if any(c is not None and str(c).strip() != "" for c in row):
-                non_empty_rows += 1
-                hits += sum(1 for c in row if c is not None and _synonym_hit(str(c)))
-        score = penalty + hits * 10 + non_empty_rows
-        if score > best_score:
-            best_score = score
-            best_name = name
-    return str(best_name)
+        float(cleaned)
+        return True
+    except ValueError:
+        return False
 
 
 def parse_tabular_file(
-    raw_bytes: bytes,
-    file_ext: str,
+    content: bytes,
+    ext: str,
     *,
     sheet_name: str | None = None,
-    header_row_index: int | None = None,
     max_rows: int = 100_000,
 ) -> ParsedTable:
-    """Parse validated CSV or xlsx bytes into headers + data rows (ETL-05, ETL-06)."""
-    ext = file_ext.strip().lower().lstrip(".")
-    if ext == "csv":
-        encoding, delimiter = detect_csv_encoding_and_delimiter(raw_bytes)
-        text = raw_bytes.decode(encoding, errors="replace")
-        reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-        raw_rows: list[list[Any]] = []
-        for idx, row in enumerate(reader):
-            if idx > max_rows + 20:
-                raise ValueError(f"Row count exceeds limit ({max_rows})")
-            raw_rows.append(list(row))
-        hdr_idx = header_row_index if header_row_index is not None else detect_header_row(raw_rows)
-        headers = [
-            str(c).strip() or f"column_{i + 1}"
-            for i, c in enumerate(raw_rows[hdr_idx] if raw_rows else [])
-        ]
-        data_rows = [r for r in raw_rows[hdr_idx + 1 :] if any(str(c).strip() != "" for c in r)]
-        if len(data_rows) > max_rows:
-            raise ValueError(f"Row count exceeds limit ({max_rows})")
+    """Read .xlsx or .csv into a normalized ParsedTable (ETL-05, ETL-06)."""
+    if ext == ".csv":
+        decoded, enc, delim = _detect_csv_encoding_and_delimiter(content)
+        reader = csv.reader(io.StringIO(decoded), delimiter=delim)
+        raw_rows = [list(r) for r in reader]
+        if len(raw_rows) > max_rows + 15:
+            raise AppError(
+                status_code=413,
+                code="ROW_LIMIT_EXCEEDED",
+                message_ar=f"عدد الصفوف يتجاوز الحد المسموح ({max_rows} صف).",
+                message_en=f"Row count exceeds maximum allowed ({max_rows} rows).",
+            )
+        header_row_index, headers, data_rows = _detect_header_row(raw_rows)
         return ParsedTable(
             headers=headers,
             rows=data_rows,
-            header_row_index=hdr_idx,
-            encoding=encoding,
-            delimiter=delimiter,
+            header_row_index=header_row_index,
+            sheet_name=None,
+            encoding=enc,
+            delimiter=delim,
         )
 
-    if ext == "xlsx":
-        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
-        try:
-            available = list(wb.sheetnames)
-            selected = _choose_best_excel_sheet(wb, sheet_name)
-            ws = wb[selected]
-            raw_rows = []
-            for idx, r in enumerate(ws.iter_rows(values_only=True)):
-                if idx > max_rows + 20:
-                    raise ValueError(f"Row count exceeds limit ({max_rows})")
-                raw_rows.append(list(r))
-        finally:
-            wb.close()
-
-        hdr_idx = header_row_index if header_row_index is not None else detect_header_row(raw_rows)
-        headers = [
-            str(c).strip() if c is not None and str(c).strip() != "" else f"column_{i + 1}"
-            for i, c in enumerate(raw_rows[hdr_idx] if raw_rows else [])
-        ]
-        data_rows = [
-            r
-            for r in raw_rows[hdr_idx + 1 :]
-            if any(c is not None and str(c).strip() != "" for c in r)
-        ]
-        if len(data_rows) > max_rows:
-            raise ValueError(f"Row count exceeds limit ({max_rows})")
-        return ParsedTable(
-            headers=headers,
-            rows=data_rows,
-            header_row_index=hdr_idx,
-            sheet_name=selected,
-            available_sheets=available,
-        )
-
-    raise ValueError(f"Unsupported extension for parsing: {ext!r}")
-
-
-def infer_column_type(values: Sequence[Any]) -> str:
-    """Infer coarse data type from first non-empty sample values (ETL-01)."""
-    non_empty = [v for v in values if v is not None and str(v).strip() != ""][:5]
-    if not non_empty:
-        return "empty"
-
-    date_hits = sum(1 for v in non_empty if parse_date_value(v)[2] in (None, "AMBIGUOUS_DATE"))
-    if date_hits >= max(1, len(non_empty) - 1) and any(
-        not isinstance(v, (int, float)) or 30000 <= float(v) <= 70000 for v in non_empty
-    ):
-        if not all(isinstance(v, (int, float)) and v < 30000 for v in non_empty):
-            return "date"
-
-    time_hits = sum(1 for v in non_empty if parse_time_value(v) is not None)
-    if time_hits >= len(non_empty):
-        return "time"
-
-    num_hits = 0
-    for v in non_empty:
-        try:
-            parse_decimal_number(v)
-            num_hits += 1
-        except ValueError:
-            pass
-    if num_hits == len(non_empty):
-        return "number"
-    return "string"
-
-
-def _score_header_against_field(norm_header: str, field_name: str) -> tuple[float, str]:
-    if not norm_header:
-        return 0.0, "empty"
-    if norm_header == normalize_arabic_text(field_name):
-        return 1.0, "exact"
-
-    synonyms = _NORMALIZED_SYNONYMS[field_name]
-    if norm_header in synonyms:
-        return 1.0, "synonym_exact"
-
-    best_score = 0.0
-    best_method = "fuzzy"
-    for syn in synonyms:
-        ratio = fuzz.ratio(norm_header, syn) / 100.0
-        token_ratio = fuzz.token_set_ratio(norm_header, syn) / 100.0
-        score = max(ratio, token_ratio * 0.92)
-        if score > best_score:
-            best_score = score
-            best_method = "fuzzy" if ratio >= token_ratio * 0.92 else "token_fuzzy"
-    return round(best_score, 4), best_method
-
-
-def map_columns(
-    headers: Sequence[str],
-    sample_rows: Sequence[Sequence[Any]] = (),
-    *,
-    threshold: float = 0.6,
-) -> list[ColumnMappingCandidate]:
-    """Map source headers to canonical sales fields using synonyms + rapidfuzz (ETL-01/02)."""
-    scored_pairs: list[tuple[float, int, str, str]] = []
-    detected_types: list[str] = []
-
-    for idx, header in enumerate(headers):
-        col_samples = [r[idx] for r in sample_rows[:5] if idx < len(r)]
-        col_type = infer_column_type(col_samples)
-        detected_types.append(col_type)
-        norm_hdr = normalize_arabic_text(str(header or ""))
-
-        for field_name in CANONICAL_SYNONYMS:
-            score, method = _score_header_against_field(norm_hdr, field_name)
-            # Mild type alignment boost/penalty prevents mis-mapping obvious columns
-            if field_name in ("quantity", "unit_price", "total_sales", "cost", "stock_qty"):
-                if col_type == "date":
-                    score *= 0.4
-            elif field_name == "date" and col_type == "date":
-                score = min(1.0, score + 0.05)
-            elif field_name == "order_time" and col_type == "time":
-                score = min(1.0, score + 0.05)
-            scored_pairs.append((round(score, 4), idx, field_name, method))
-
-    # Greedy assignment: highest confidence wins; each source col and canonical field used once
-    scored_pairs.sort(key=lambda item: item[0], reverse=True)
-    assigned_by_col: dict[int, tuple[str, float, str]] = {}
-    used_fields: set[str] = set()
-
-    for score, col_idx, field_name, method in scored_pairs:
-        if score < threshold:
-            break
-        if col_idx in assigned_by_col or field_name in used_fields:
-            continue
-        assigned_by_col[col_idx] = (field_name, score, method)
-        used_fields.add(field_name)
-
-    results: list[ColumnMappingCandidate] = []
-    for idx, header in enumerate(headers):
-        if idx in assigned_by_col:
-            field_name, conf, method = assigned_by_col[idx]
-            results.append(
-                ColumnMappingCandidate(
-                    source_column=str(header),
-                    source_index=idx,
-                    canonical_field=field_name,
-                    confidence=conf,
-                    match_method=method,
-                    detected_type=detected_types[idx],
-                    status="mapped",
+    # .xlsx via openpyxl read_only
+    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    try:
+        chosen_sheet = _select_excel_sheet(wb, sheet_name)
+        ws = wb[chosen_sheet]
+        raw_rows = []
+        for idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+            if idx > max_rows + 15:
+                raise AppError(
+                    status_code=413,
+                    code="ROW_LIMIT_EXCEEDED",
+                    message_ar=f"عدد الصفوف يتجاوز الحد المسموح ({max_rows} صف).",
+                    message_en=f"Row count exceeds maximum allowed ({max_rows} rows).",
                 )
+            raw_rows.append(list(row))
+    finally:
+        wb.close()
+
+    header_row_index, headers, data_rows = _detect_header_row(raw_rows)
+    return ParsedTable(
+        headers=headers,
+        rows=data_rows,
+        header_row_index=header_row_index,
+        sheet_name=chosen_sheet,
+        encoding=None,
+        delimiter=None,
+    )
+
+
+def infer_column_type(sample_values: list[Any]) -> str:
+    """Detect dominant data type in the first 5 non-empty sample rows (ETL-01)."""
+    non_empty = [v for v in sample_values if v is not None and str(v).strip() != ""][:5]
+    if not non_empty:
+        return "text"
+    date_hits = 0
+    time_hits = 0
+    num_hits = 0
+    for val in non_empty:
+        if isinstance(val, datetime | date):
+            date_hits += 1
+            continue
+        if isinstance(val, time):
+            time_hits += 1
+            continue
+        s = normalize_digits(str(val).strip())
+        if re.match(r"^\d{1,2}:\d{2}(:\d{2})?(\s*[AaPp][Mm]|\s*[صم])?$", s):
+            time_hits += 1
+        elif re.match(r"^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})$", s):
+            date_hits += 1
+        elif _is_pure_number(s):
+            num_hits += 1
+    n = len(non_empty)
+    if time_hits >= max(1, n // 2 + n % 2):
+        return "time"
+    if date_hits >= max(1, n // 2 + n % 2):
+        return "date"
+    if num_hits >= max(1, n // 2 + n % 2):
+        return "numeric"
+    return "text"
+
+
+def _type_compatibility_bonus(target_field: str, detected_type: str) -> float:
+    if target_field in {"date", "expense_date", "invoice_date"}:
+        return 0.08 if detected_type == "date" else (-0.15 if detected_type == "text" else 0.0)
+    if target_field == "order_time":
+        return 0.08 if detected_type == "time" else 0.0
+    if target_field in {
+        "quantity",
+        "unit_price",
+        "total_sales",
+        "cost",
+        "stock_qty",
+        "amount",
+        "unit_cost",
+        "current_qty",
+        "reorder_threshold",
+        "last_cost",
+    }:
+        return 0.06 if detected_type == "numeric" else (-0.2 if detected_type == "date" else 0.0)
+    if target_field in {"item_name", "category", "branch", "staff_name", "supplier_name"}:
+        return 0.05 if detected_type == "text" else 0.0
+    return 0.0
+
+
+def suggest_column_mappings(
+    headers: list[str],
+    sample_rows: list[list[Any]],
+    *,
+    dataset_type: DatasetType = "sales",
+    saved_mapping: dict[str, str | None] | None = None,
+) -> list[ColumnMappingCandidate]:
+    """Map source headers to canonical fields using saved profile or bilingual fuzzy match."""
+    req, opt = DATASET_FIELDS[dataset_type]
+    valid_targets = set(req) | set(opt)
+    synonyms = FIELD_SYNONYMS[dataset_type]
+
+    # Pre-normalize synonym dictionary
+    norm_synonyms: dict[str, list[str]] = {
+        field: [normalize_text(alias) for alias in aliases] for field, aliases in synonyms.items()
+    }
+
+    candidates: list[ColumnMappingCandidate] = []
+    # First pass: score every (source_col, target_field)
+    scored_pairs: list[tuple[float, int, str, str | None, str]] = []
+
+    for col_idx, header in enumerate(headers):
+        col_samples = [row[col_idx] if col_idx < len(row) else None for row in sample_rows[:5]]
+        detected_type = infer_column_type(col_samples)
+
+        if saved_mapping and header in saved_mapping:
+            saved_target = saved_mapping[header]
+            if saved_target in valid_targets or saved_target is None:
+                scored_pairs.append((1.0, col_idx, header, saved_target, detected_type))
+                continue
+
+        norm_header = normalize_text(header)
+        best_field: str | None = None
+        best_score = 0.0
+
+        for field, alias_list in norm_synonyms.items():
+            field_score = 0.0
+            for alias in alias_list:
+                if norm_header == alias:
+                    field_score = 1.0
+                    break
+                token_score = fuzz.token_sort_ratio(norm_header, alias) / 100.0
+                seq_score = fuzz.ratio(norm_header, alias) / 100.0
+                token_set = fuzz.token_set_ratio(norm_header, alias) / 100.0
+                combined = max(token_score, seq_score, token_set * 0.88)
+                if combined > field_score:
+                    field_score = combined
+            adjusted = max(
+                0.0, min(1.0, field_score + _type_compatibility_bonus(field, detected_type))
+            )
+            if adjusted > best_score:
+                best_score = adjusted
+                best_field = field
+
+        scored_pairs.append((round(best_score, 4), col_idx, header, best_field, detected_type))
+
+    # Deduplicate target fields greedily by confidence so two columns don't claim the same field
+    assigned_targets: set[str] = set()
+    ordered_by_score = sorted(scored_pairs, key=lambda x: (-x[0], x[1]))
+    final_by_idx: dict[int, ColumnMappingCandidate] = {}
+
+    for score, col_idx, header, target_fld, detected_type in ordered_by_score:
+        if (
+            target_fld is not None
+            and score >= CONFIDENCE_THRESHOLD
+            and target_fld not in assigned_targets
+        ):
+            assigned_targets.add(target_fld)
+            final_by_idx[col_idx] = ColumnMappingCandidate(
+                source_column=header,
+                target_field=target_fld,
+                confidence=score,
+                detected_type=detected_type,
+                needs_confirmation=score < 0.85,
             )
         else:
-            # Find highest raw score even if below threshold for transparency
-            best_below = max(
-                (s for s, ci, _, _ in scored_pairs if ci == idx),
-                default=0.0,
+            final_by_idx[col_idx] = ColumnMappingCandidate(
+                source_column=header,
+                target_field=None,
+                confidence=score if target_fld is not None else 0.0,
+                detected_type=detected_type,
+                needs_confirmation=True,
             )
-            results.append(
-                ColumnMappingCandidate(
-                    source_column=str(header),
-                    source_index=idx,
-                    canonical_field=None,
-                    confidence=best_below,
-                    match_method="below_threshold",
-                    detected_type=detected_types[idx],
-                    status="unmapped",
-                )
-            )
-    return results
 
-
-def export_mapping_profile(profile: MappingProfile) -> str:
-    """Serialize MappingProfile as deterministic UTF-8 JSON (ETL-07)."""
-    return json.dumps(profile.model_dump(mode="json"), ensure_ascii=False, indent=2)
-
-
-def import_mapping_profile(raw_json: str) -> MappingProfile:
-    """Validate and deserialize a MappingProfile JSON payload (ETL-07)."""
-    parsed = json.loads(raw_json)
-    return MappingProfile.model_validate(parsed)
-
-
-def build_mapping_preview(
-    rows: Sequence[Sequence[Any]],
-    headers: Sequence[str],
-    mapping: dict[str, str],
-    *,
-    limit: int = 10,
-) -> list[dict[str, Any]]:
-    """Build before/after preview for up to 10 sample rows (ETL-08)."""
-    header_index = {h: i for i, h in enumerate(headers)}
-    preview: list[dict[str, Any]] = []
-    capped = max(0, min(limit, 10))
-    for row in rows[:capped]:
-        before: dict[str, Any] = {
-            headers[i]: sanitize_formula_cell(row[i] if i < len(row) else None)
-            for i in range(len(headers))
-        }
-        after: dict[str, Any] = {}
-        for src_col, canonical in mapping.items():
-            idx = header_index.get(src_col)
-            val = row[idx] if idx is not None and idx < len(row) else None
-            after[canonical] = sanitize_formula_cell(val)
-        preview.append({"before": before, "after": after})
-    return preview
+    for idx in range(len(headers)):
+        candidates.append(final_by_idx[idx])
+    return candidates

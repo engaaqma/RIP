@@ -92,15 +92,7 @@ AS
 END pkg_inventory_alerts;
 /
 
-DECLARE
-    e_not_granted EXCEPTION;
-    PRAGMA EXCEPTION_INIT(e_not_granted, -1927);
-BEGIN
-    EXECUTE IMMEDIATE 'REVOKE EXECUTE ON RIP_OWNER.pkg_inventory_alerts FROM PUBLIC';
-EXCEPTION
-    WHEN e_not_granted THEN NULL;
-END;
-/
+REVOKE EXECUTE ON RIP_OWNER.pkg_inventory_alerts FROM PUBLIC;
 GRANT EXECUTE ON RIP_OWNER.pkg_inventory_alerts TO RIP_JOBS;
 
 -- Register DBMS_SCHEDULER job idempotently (DB-12)

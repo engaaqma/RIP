@@ -17,7 +17,18 @@ from ai_service_fastapi.app.config import Settings, get_settings
 from ai_service_fastapi.app.core.errors import AppError, ErrorEnvelope
 from ai_service_fastapi.app.core.logging import configure_logging, get_logger, request_id_ctx
 from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
-from ai_service_fastapi.app.routers import admin, auth, health, restaurant_security, sales_upload
+from ai_service_fastapi.app.routers import (
+    admin,
+    algorithms,
+    analytics,
+    auth,
+    health,
+    ml,
+    offers,
+    operations_4b,
+    restaurant_security,
+    uploads,
+)
 from ai_service_fastapi.app.services.rate_limiter import RedisSecurityStore
 
 logger = get_logger(__name__)
@@ -27,14 +38,8 @@ logger = get_logger(__name__)
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings: Settings = app.state.settings
     configure_logging(settings.log_level)
-    oracle_pool: OraclePoolManager | None = getattr(app.state, "oracle_pool", None)
-    if oracle_pool is not None and settings.oracle_app_password:
-        try:
-            oracle_pool.init_pools()
-            logger.info("oracle_app_pool_initialized", dsn=settings.oracle_dsn)
-        except Exception as exc:
-            logger.warning("oracle_pool_init_deferred", error_type=type(exc).__name__)
     yield
+    oracle_pool: OraclePoolManager | None = getattr(app.state, "oracle_pool", None)
     if oracle_pool is not None:
         oracle_pool.close()
 
@@ -46,14 +51,17 @@ def create_app(
     redis_store: RedisSecurityStore | None = None,
     auth_repo: Any | None = None,
     etl_repo: Any | None = None,
+    ml_offers_repo: Any | None = None,
     storage_backend: Any | None = None,
-    job_enqueuer: Any | None = None,
+    job_dispatcher: Any | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     app = FastAPI(
         title="Restaurant Intelligence Platform (RIP) API",
-        version="0.4.0",
-        description="Identity, Tenant Isolation, Security, and Sales ETL API (Stages 1-4A)",
+        version="0.6.0",
+        description=(
+            "Identity, Tenant Isolation, ETL Pipeline, Analytics, ML & Smart Offers (Stages 1-6)"
+        ),
         lifespan=_lifespan,
     )
     app.state.settings = cfg
@@ -65,10 +73,12 @@ def create_app(
         app.state.auth_repo = auth_repo
     if etl_repo is not None:
         app.state.etl_repo = etl_repo
+    if ml_offers_repo is not None:
+        app.state.ml_offers_repo = ml_offers_repo
     if storage_backend is not None:
         app.state.storage_backend = storage_backend
-    if job_enqueuer is not None:
-        app.state.job_enqueuer = job_enqueuer
+    if job_dispatcher is not None:
+        app.state.job_dispatcher = job_dispatcher
 
     # Strict CORS allowlist (API-07, AUT-13: no APEX browser origin)
     origins = cfg.cors_origins_list()
@@ -141,7 +151,12 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(restaurant_security.router)
-    app.include_router(sales_upload.router)
+    app.include_router(uploads.router)
+    app.include_router(operations_4b.router)
+    app.include_router(analytics.router)
+    app.include_router(algorithms.router)
+    app.include_router(ml.router)
+    app.include_router(offers.router)
 
     return app
 

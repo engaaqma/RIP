@@ -11,7 +11,7 @@ Rule `ARC-04` mandates that all libraries used in the platform must use permissi
 
 | Component | Package | License | Stage | Status |
 |---|---|---|---|---|
-| FastAPI | `fastapi` | MIT | S1/S3 | Approved |
+| FastAPI | `fastapi`, `python-multipart` | MIT / Apache-2.0 | S1/S3/S4 | Approved (`python-multipart==0.0.37`) |
 | ASGI Server | `uvicorn` | BSD-3-Clause | S1/S3 | Approved |
 | Validation | `pydantic`, `pydantic-settings` | MIT | S1/S3 | Approved |
 | Oracle Driver | `oracledb` (`python-oracledb`) | UPL-1.0 / Apache-2.0 (dual) | S2/S3 | Approved |
@@ -24,10 +24,10 @@ Rule `ARC-04` mandates that all libraries used in the platform must use permissi
 | Timezone DB | `tzdata` | Apache-2.0 | S1/S3 | Approved |
 | Testing | `pytest`, `pytest-cov` | MIT | S1–S10 | Approved |
 | Linter/Types | `ruff`, `mypy` | MIT | S1–S10 | Approved |
-| Fuzzy Match | `rapidfuzz` (`4.0.1`) | MIT | S4A.2 | Approved (verified at install) |
-| Data/ML/Charts | `pandas`, `numpy`, `scikit-learn`, `matplotlib`, `seaborn` | BSD-3-Clause / PSF-compatible | S4–S6 | Pre-approved (verify at install) |
-| Queue | `arq` (`0.28.0`) | MIT | S4A.3 | Approved (verified at install) |
-| Multipart Upload | `python-multipart` (`0.0.37`) | Apache-2.0 | S4A.4 | Approved (verified at install; FastAPI `UploadFile`) |
+| Fuzzy Match | `rapidfuzz` | MIT | S4 | Approved (verified `rapidfuzz==4.0.1`) |
+| Data/Charts | `pandas`, `numpy`, `matplotlib`, `seaborn` | BSD-3-Clause / PSF-compatible | S4–S5 | Approved (verified `pandas==3.1.2`, `numpy==2.5.5`, `matplotlib==3.11.2`, `seaborn==0.13.2`) |
+| ML | `scikit-learn` | BSD-3-Clause | S6 | Pre-approved (verify at install) |
+| Queue | `arq`, `hiredis` | MIT | S4 | Approved (verified `arq==0.28.0`, `hiredis==3.5.0`, `redis==5.3.1`) |
 | TOTP / QR | `pyotp`, `qrcode` | MIT / BSD-3-Clause | S10 | Pre-approved |
 | PDF Receipt | `WeasyPrint` | BSD-3-Clause (note: system Pango/Cairo libs are runtime OS shared libs; audit in S10) | S10 | Conditional — verify in S10 |
 | Load Test | `locust` | MIT | S10 | Pre-approved |

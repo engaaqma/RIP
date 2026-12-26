@@ -57,6 +57,14 @@ def test_rip_admin_never_granted_business_objects() -> None:
         "V_PURCHASE_INVOICES",
         "AI_OFFERS",
         "V_AI_OFFERS",
+        "OFFER_FEEDBACK",
+        "V_OFFER_FEEDBACK",
+        "UPLOADED_FILES",
+        "V_UPLOADED_FILES",
+        "INGESTION_JOBS",
+        "V_INGESTION_JOBS",
+        "DATA_QUALITY_ISSUES",
+        "V_DATA_QUALITY_ISSUES",
     ]
     for line in combined.splitlines():
         if "RIP_ADMIN" in line.upper() and "GRANT" in line.upper():

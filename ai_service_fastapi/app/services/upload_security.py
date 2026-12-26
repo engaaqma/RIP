@@ -1,216 +1,165 @@
-"""Upload security validation: extension, magic bytes, Zip-bomb, formula neutralization."""
+"""Upload security controls: extension, magic bytes, Zip-bomb, and Formula Injection (ETL-14)."""
 
 from __future__ import annotations
 
-import hashlib
 import io
-import ntpath
-import re
 import zipfile
-from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
 
-from ai_service_fastapi.app.config import Settings
 from ai_service_fastapi.app.core.errors import AppError
 
-ALLOWED_EXTENSIONS = frozenset({"xlsx", "csv"})
-ZIP_MAGIC = b"PK\x03\x04"
-OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-PDF_MAGIC = b"%PDF"
-EXE_MAGIC = b"MZ"
-ELF_MAGIC = b"\x7fELF"
+ALLOWED_EXTENSIONS = frozenset({".xlsx", ".csv"})
+MAX_UPLOAD_BYTES_DEFAULT = 15 * 1024 * 1024  # 15 MB
+MAX_XLSX_UNCOMPRESSED_BYTES = 60 * 1024 * 1024  # 60 MB
+MAX_XLSX_COMPRESSION_RATIO = 100.0
+MAX_XLSX_ENTRIES = 512
+MAX_ROWS_DEFAULT = 100_000
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-MIME_BY_EXT = {
-    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "csv": "text/csv",
-}
-
-
-@dataclass(frozen=True)
-class ValidatedUpload:
-    """Result of passing all ETL-14 upload security checks."""
-
-    sanitized_filename: str
-    file_ext: str
-    mime_type: str
-    size_bytes: int
-    sha256_hash: str
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_ZIP_MAGIC = b"PK\x03\x04"
+_PDF_MAGIC = b"%PDF-"
+_PE_MAGIC = b"MZ"
+_ELF_MAGIC = b"\x7fELF"
 
 
-def sanitize_filename(raw_filename: str) -> str:
-    """Strip directory paths and control characters from an uploaded filename."""
-    base = ntpath.basename(raw_filename.replace("\\", "/"))
-    cleaned = _CONTROL_CHARS_RE.sub("", base).strip()
-    if not cleaned:
-        return "upload"
-    return cleaned[:255]
-
-
-def sanitize_formula_cell(value: Any) -> Any:
-    """Prevent CSV/Excel Formula Injection on untrusted text values (ETL-14)."""
-    if isinstance(value, str) and value and value.startswith(_FORMULA_PREFIXES):
-        # Preserve negative plain numeric strings like "-12.50" only if strictly numeric
-        stripped = value.strip()
-        if stripped.startswith(("-", "+")) and re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?", stripped):
-            return value
+def sanitize_formula_injection(value: str) -> str:
+    """Neutralize spreadsheet formula injection payloads on import/export (ETL-14)."""
+    if not value:
+        return value
+    if value[0] in _FORMULA_PREFIXES:
         return f"'{value}"
     return value
 
 
-def _validate_xlsx_archive(content: bytes, settings: Settings) -> None:
-    if content.startswith(OLE2_MAGIC):
-        raise AppError(
-            status_code=422,
-            code="UNSUPPORTED_FILE_FORMAT",
-            message_ar=(
-                "هذا الملف بصيغة Excel القديمة (.xls) حتى لو غُيّر امتداده. "
-                "احفظ الملف بصيغة xlsx ثم أعد رفعه."
-            ),
-            message_en="Legacy Excel (.xls) detected. Save the file as xlsx and re-upload.",
-        )
-    if not content.startswith(ZIP_MAGIC):
-        raise AppError(
-            status_code=422,
-            code="CORRUPT_FILE",
-            message_ar="الملف المرفوع ليس ملف xlsx صالحاً أو أنه تالف. تحقق من الملف وأعد المحاولة.",
-            message_en="Uploaded file is not a valid xlsx archive or is corrupted.",
-        )
-
-    try:
-        with zipfile.ZipFile(io.BytesIO(content)) as zf:
-            infos = zf.infolist()
-            if not infos:
-                raise AppError(
-                    status_code=422,
-                    code="CORRUPT_FILE",
-                    message_ar="ملف xlsx فارغ أو تالف. تأكد من الملف وأعد رفعه.",
-                    message_en="The xlsx archive is empty or corrupted.",
-                )
-            if len(infos) > settings.upload_max_xlsx_entries:
-                raise AppError(
-                    status_code=422,
-                    code="ZIP_BOMB_DETECTED",
-                    message_ar=(
-                        "يحتوي الملف على عدد غير طبيعي من العناصر الداخلية "
-                        "وتم رفضه للحماية."
-                    ),
-                    message_en="xlsx archive rejected: excessive internal entry count.",
-                )
-
-            names = {info.filename for info in infos}
-            if "[Content_Types].xml" not in names or not any(n.startswith("xl/") for n in names):
-                raise AppError(
-                    status_code=422,
-                    code="CORRUPT_FILE",
-                    message_ar="بنية ملف xlsx غير مكتملة أو تالفة. أعد حفظه من Excel بصيغة xlsx.",
-                    message_en="Invalid xlsx internal structure; re-save as xlsx.",
-                )
-
-            total_uncompressed = 0
-            for info in infos:
-                total_uncompressed += info.file_size
-                if total_uncompressed > settings.upload_max_xlsx_uncompressed_bytes:
-                    raise AppError(
-                        status_code=422,
-                        code="ZIP_BOMB_DETECTED",
-                        message_ar=(
-                            "حجم الملف بعد فك الضغط يتجاوز الحد الأمني المسموح وتم رفضه "
-                            "(حماية من Zip bomb)."
-                        ),
-                        message_en="xlsx archive rejected: uncompressed size exceeds safety limit.",
-                    )
-                compressed = max(info.compress_size, 1)
-                ratio = info.file_size / compressed
-                if (
-                    info.file_size > 1024 * 1024
-                    and ratio > settings.upload_max_xlsx_compression_ratio
-                ):
-                    raise AppError(
-                        status_code=422,
-                        code="ZIP_BOMB_DETECTED",
-                        message_ar=("نسبة ضغط الملف غير آمنة وتم رفضه للحماية من هجوم Zip bomb."),
-                        message_en="xlsx archive rejected: suspicious compression ratio.",
-                    )
-    except zipfile.BadZipFile as exc:
-        raise AppError(
-            status_code=422,
-            code="CORRUPT_FILE",
-            message_ar="ملف xlsx تالف ولا يمكن قراءته. أعد تصديره وحاول مجدداً.",
-            message_en="Corrupted xlsx file; export it again and retry.",
-        ) from exc
-
-
-def _validate_csv_content(content: bytes) -> None:
-    if content.startswith((ZIP_MAGIC, OLE2_MAGIC, PDF_MAGIC, EXE_MAGIC, ELF_MAGIC)):
-        raise AppError(
-            status_code=422,
-            code="INVALID_FILE_SIGNATURE",
-            message_ar="محتوى الملف لا يطابق صيغة CSV نصية. تأكد من الملف أو احفظه بصيغة xlsx.",
-            message_en="File signature does not match a plain-text CSV file.",
-        )
-    if b"\x00" in content[:4096]:
-        raise AppError(
-            status_code=422,
-            code="CORRUPT_FILE",
-            message_ar="ملف CSV يحتوي على بيانات ثنائية غير صالحة أو تالف.",
-            message_en="CSV file contains invalid binary bytes or is corrupted.",
-        )
-
-
-def validate_and_inspect_upload(
+def validate_upload_file(
     filename: str,
     content: bytes,
-    settings: Settings | None = None,
-) -> ValidatedUpload:
-    """Validate extension, size, magic bytes, Zip-bomb guards, and compute SHA-256 (ETL-14)."""
-    cfg = settings or Settings()
-    cleaned_name = sanitize_filename(filename)
+    *,
+    max_bytes: int = MAX_UPLOAD_BYTES_DEFAULT,
+    max_uncompressed_bytes: int = MAX_XLSX_UNCOMPRESSED_BYTES,
+    max_compression_ratio: float = MAX_XLSX_COMPRESSION_RATIO,
+) -> str:
+    """Validate upload filename, size, magic signature, and Zip-bomb safety.
 
+    Returns the normalized lowercase extension ('.xlsx' or '.csv').
+    """
     if not content:
         raise AppError(
-            status_code=422,
-            code="EMPTY_FILE",
-            message_ar="الملف المرفوع فارغ. اختر ملفاً يحتوي على بيانات مبيعات.",
-            message_en="Uploaded file is empty. Select a file containing sales data.",
+            status_code=400,
+            code="EMPTY_UPLOAD",
+            message_ar="الملف المرفوع فارغ. اختر ملف بيانات صالحاً ثم أعد المحاولة.",
+            message_en="Uploaded file is empty. Select a valid data file and retry.",
         )
 
-    if len(content) > cfg.upload_max_bytes:
-        max_mb = cfg.upload_max_bytes // (1024 * 1024)
+    if len(content) > max_bytes:
         raise AppError(
             status_code=413,
             code="FILE_TOO_LARGE",
-            message_ar=f"حجم الملف يتجاوز الحد المسموح ({max_mb} ميجابايت). قسّم الملف وأعد رفعه.",
-            message_en=f"File exceeds the maximum allowed size ({max_mb} MB).",
+            message_ar="حجم الملف يتجاوز الحد المسموح به في خطتك الحالية.",
+            message_en="Uploaded file exceeds your plan size limit.",
+            details={"max_bytes": max_bytes, "actual_bytes": len(content)},
         )
 
-    ext = cleaned_name.rsplit(".", 1)[-1].lower() if "." in cleaned_name else ""
-    if ext == "xls":
+    ext = Path(filename or "").suffix.lower()
+    if ext == ".xls":
         raise AppError(
-            status_code=422,
-            code="UNSUPPORTED_FILE_FORMAT",
-            message_ar="صيغة Excel القديمة (.xls) غير مدعومة. احفظ الملف بصيغة xlsx ثم أعد رفعه.",
-            message_en="Legacy Excel (.xls) is not supported. Save the file as xlsx and re-upload.",
+            status_code=400,
+            code="UNSUPPORTED_XLS_FORMAT",
+            message_ar="احفظ الملف بصيغة xlsx ثم أعد رفعه؛ صيغة .xls القديمة غير مدعومة.",
+            message_en="Legacy .xls format is not supported. Save the file as .xlsx and re-upload.",
         )
     if ext not in ALLOWED_EXTENSIONS:
         raise AppError(
-            status_code=422,
-            code="UNSUPPORTED_FILE_FORMAT",
-            message_ar="نوع الملف غير مدعوم. ارفع ملفاً بصيغة xlsx أو csv فقط.",
-            message_en="Unsupported file format. Only xlsx and csv files are accepted.",
+            status_code=400,
+            code="INVALID_FILE_EXTENSION",
+            message_ar="يُسمح فقط بملفات .xlsx أو .csv.",
+            message_en="Only .xlsx and .csv files are allowed.",
         )
 
-    if ext == "xlsx":
-        _validate_xlsx_archive(content, cfg)
+    if ext == ".xlsx":
+        _validate_xlsx_bytes(
+            content,
+            max_uncompressed_bytes=max_uncompressed_bytes,
+            max_compression_ratio=max_compression_ratio,
+        )
     else:
-        _validate_csv_content(content)
+        _validate_csv_bytes(content)
 
-    return ValidatedUpload(
-        sanitized_filename=cleaned_name,
-        file_ext=ext,
-        mime_type=MIME_BY_EXT[ext],
-        size_bytes=len(content),
-        sha256_hash=hashlib.sha256(content).hexdigest(),
-    )
+    return ext
+
+
+def _validate_xlsx_bytes(
+    content: bytes,
+    *,
+    max_uncompressed_bytes: int,
+    max_compression_ratio: float,
+) -> None:
+    if not content.startswith(_ZIP_MAGIC):
+        raise AppError(
+            status_code=400,
+            code="INVALID_FILE_SIGNATURE",
+            message_ar="محتوى الملف لا يطابق صيغة Excel (.xlsx) صالحة.",
+            message_en="File content does not match a valid .xlsx archive signature.",
+        )
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_XLSX_ENTRIES:
+                raise AppError(
+                    status_code=400,
+                    code="ZIP_BOMB_DETECTED",
+                    message_ar="الملف المضغوط يحتوي عدداً مفرطاً من العناصر وتم رفضه لأسباب أمنية.",
+                    message_en="Archive contains too many entries and was rejected for safety.",
+                )
+            names = {info.filename for info in infos}
+            if "[Content_Types].xml" not in names:
+                raise AppError(
+                    status_code=400,
+                    code="INVALID_XLSX_STRUCTURE",
+                    message_ar="ملف Excel تالف أو يفتقر إلى بنية xlsx القياسية.",
+                    message_en="Excel file is corrupt or missing standard xlsx structure.",
+                )
+            total_uncompressed = 0
+            for info in infos:
+                total_uncompressed += info.file_size
+                if info.compress_size > 0:
+                    ratio = info.file_size / info.compress_size
+                    if ratio > max_compression_ratio and info.file_size > 1024 * 1024:
+                        raise AppError(
+                            status_code=400,
+                            code="ZIP_BOMB_DETECTED",
+                            message_ar="تم رصد نسبة ضغط غير طبيعية (Zip Bomb) وتم رفض الملف.",
+                            message_en="Suspicious compression ratio (Zip Bomb) detected.",
+                        )
+                if total_uncompressed > max_uncompressed_bytes:
+                    raise AppError(
+                        status_code=400,
+                        code="ZIP_BOMB_DETECTED",
+                        message_ar="الحجم غير المضغوط للملف يتجاوز الحد الآمن المسموح.",
+                        message_en="Uncompressed xlsx size exceeds safety threshold.",
+                    )
+    except zipfile.BadZipFile as exc:
+        raise AppError(
+            status_code=400,
+            code="CORRUPT_FILE",
+            message_ar="تعذر قراءة ملف Excel لأنه تالف. أعد حفظه بصيغة xlsx ثم ارفعه.",
+            message_en="Excel file is corrupt. Re-save as .xlsx and try again.",
+        ) from exc
+
+
+def _validate_csv_bytes(content: bytes) -> None:
+    if (
+        content.startswith(_ZIP_MAGIC)
+        or content.startswith(_OLE2_MAGIC)
+        or content.startswith(_PDF_MAGIC)
+        or content.startswith(_PE_MAGIC)
+        or content.startswith(_ELF_MAGIC)
+        or b"\x00" in content[:4096]
+    ):
+        raise AppError(
+            status_code=400,
+            code="INVALID_FILE_SIGNATURE",
+            message_ar="محتوى الملف لا يطابق ملف نصي CSV صالح.",
+            message_en="File content does not match a valid text CSV file.",
+        )

@@ -55,11 +55,11 @@ def main() -> int:
                     id, email, full_name, password_hash,
                     is_platform_admin, is_active, must_change_password
                 ) VALUES (
-                    :user_id, :email, :fname, :phash, 1, 1, 1
+                    :uid, :email, :fname, :phash, 1, 1, 1
                 )
                 """,
                 {
-                    "user_id": uuid_to_raw16(user_id),
+                    "uid": uuid_to_raw16(user_id),
                     "email": email,
                     "fname": full_name,
                     "phash": pwd_hash,

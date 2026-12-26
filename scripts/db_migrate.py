@@ -77,13 +77,21 @@ MIGRATIONS: list[MigrationStep] = [
         sql_path=PLSQL_DIR / "pkg_auth.sql",
     ),
     MigrationStep(
-        version="010_stage4a_etl_tables",
-        description=(
-            "Stage 4A.1 uploaded_files, ingestion_jobs, data_quality_issues, "
-            "secured views, and least-privilege grants"
-        ),
-        sql_path=SCHEMA_DIR / "04_stage4a_etl_tables.sql",
-        rollback_path=ROLLBACK_DIR / "04_stage4a_etl_tables_rollback.sql",
+        version="010_stage4_etl_tables",
+        description="Stage 4 uploaded_files, ingestion_jobs, data_quality_issues and secured views",
+        sql_path=SCHEMA_DIR / "04_stage4_etl_tables.sql",
+        rollback_path=ROLLBACK_DIR / "04_stage4_etl_tables_rollback.sql",
+    ),
+    MigrationStep(
+        version="011_stage4_pkg_etl_time",
+        description="Stage 4 pkg_etl_time local business day helper matching Python ETL-12",
+        sql_path=PLSQL_DIR / "pkg_etl_time.sql",
+    ),
+    MigrationStep(
+        version="012_stage6_offer_feedback",
+        description="Stage 6 offer_feedback table, index, and secured v_offer_feedback view",
+        sql_path=SCHEMA_DIR / "05_stage6_ml_offers_tables.sql",
+        rollback_path=ROLLBACK_DIR / "05_stage6_ml_offers_tables_rollback.sql",
     ),
 ]
 
