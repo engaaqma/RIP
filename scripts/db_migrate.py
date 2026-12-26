@@ -197,7 +197,12 @@ def cmd_upgrade(target: str | None = None) -> int:
                     print(f"[APPLY] {step.version} — {step.description}")
                     statements = split_oracle_script(step.sql_path.read_text(encoding="utf-8"))
                     for stmt in statements:
-                        cur.execute(stmt)
+                        try:
+                            cur.execute(stmt)
+                        except Exception as exc:
+                            is_revoke = stmt.strip().upper().startswith("REVOKE ")
+                            if not (is_revoke and "ORA-01927" in str(exc)):
+                                raise
                     cur.execute(
                         """
                         MERGE INTO RIP_OWNER.schema_versions sv
@@ -230,7 +235,12 @@ def cmd_rollback(version: str) -> int:
             print(f"[ROLLBACK] {step.version}")
             statements = split_oracle_script(step.rollback_path.read_text(encoding="utf-8"))
             for stmt in statements:
-                cur.execute(stmt)
+                try:
+                    cur.execute(stmt)
+                except Exception as exc:
+                    is_revoke = stmt.strip().upper().startswith("REVOKE ")
+                    if not (is_revoke and "ORA-01927" in str(exc)):
+                        raise
             cur.execute("SELECT COUNT(*) FROM user_tables WHERE table_name = 'SCHEMA_VERSIONS'")
             if cur.fetchone()[0] > 0:
                 cur.execute(

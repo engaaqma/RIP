@@ -303,7 +303,7 @@ class OracleETLRepository:
                     raise AppError(
                         status_code=404,
                         code="RESTAURANT_NOT_FOUND",
-                        message_ar="لم يتم العثور على إعدادات المطعم.",
+                        message_ar="ظ„ظ… ظٹطھظ… ط§ظ„ط¹ط«ظˆط± ط¹ظ„ظ‰ ط¥ط¹ط¯ط§ط¯ط§طھ ط§ظ„ظ…ط·ط¹ظ….",
                         message_en="Restaurant settings not found.",
                     )
                 return RestaurantSettingsRecord(
@@ -325,7 +325,7 @@ class OracleETLRepository:
                     raise AppError(
                         status_code=404,
                         code="RESTAURANT_NOT_FOUND",
-                        message_ar="لم يتم العثور على المطعم.",
+                        message_ar="ظ„ظ… ظٹطھظ… ط§ظ„ط¹ط«ظˆط± ط¹ظ„ظ‰ ط§ظ„ظ…ط·ط¹ظ….",
                         message_en="Restaurant not found.",
                     )
                 return RestaurantSettingsRecord(
@@ -374,13 +374,13 @@ class OracleETLRepository:
                         original_filename, storage_key, file_sha256,
                         file_size_bytes, row_count, expires_at
                     ) VALUES (
-                        :fid, :rid, :uid, :dtype, :fname, :skey, :sha, :fsize, :rcnt, :exp
+                        :fid, :rid, :user_id_raw, :dtype, :fname, :skey, :sha, :fsize, :rcnt, :exp
                     )
                     """,
                     {
                         "fid": uuid_to_raw16(file_id),
                         "rid": rest_raw,
-                        "uid": uuid_to_raw16(user_id),
+                        "user_id_raw": uuid_to_raw16(user_id),
                         "dtype": dataset_type,
                         "fname": original_filename[:255],
                         "skey": storage_key,
@@ -518,40 +518,27 @@ class OracleETLRepository:
         error_message: str | None = None,
         completed_at: datetime | None = None,
     ) -> None:
+        set_clauses = ["status = :st", "updated_at = SYSTIMESTAMP"]
+        params: dict[str, object] = {"st": status, "jid": uuid_to_raw16(job_id)}
+        for col, bind, val in (
+            ("processed_rows", "proc", processed_rows),
+            ("accepted_rows", "acc", accepted_rows),
+            ("rejected_rows", "rej", rejected_rows),
+            ("held_fx_rows", "hfx", held_fx_rows),
+            ("duplicate_rows", "dup", duplicate_rows),
+            ("last_checkpoint_row", "chk", last_checkpoint_row),
+            ("summary_json", "sjson", summary_json),
+            ("error_code", "ecode", error_code),
+            ("error_message", "emsg", error_message),
+            ("completed_at", "comp", completed_at),
+        ):
+            if val is not None:
+                set_clauses.append(f"{col} = :{bind}")
+                params[bind] = val
+        sql = f"UPDATE RIP_OWNER.v_ingestion_jobs SET {', '.join(set_clauses)} WHERE id = :jid"
         with self._pool.acquire_job_connection(restaurant_id) as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE RIP_OWNER.v_ingestion_jobs
-                    SET status = :st,
-                        processed_rows = COALESCE(:proc, processed_rows),
-                        accepted_rows = COALESCE(:acc, accepted_rows),
-                        rejected_rows = COALESCE(:rej, rejected_rows),
-                        held_fx_rows = COALESCE(:hfx, held_fx_rows),
-                        duplicate_rows = COALESCE(:dup, duplicate_rows),
-                        last_checkpoint_row = COALESCE(:chk, last_checkpoint_row),
-                        summary_json = COALESCE(:sjson, summary_json),
-                        error_code = COALESCE(:ecode, error_code),
-                        error_message = COALESCE(:emsg, error_message),
-                        completed_at = COALESCE(:comp, completed_at),
-                        updated_at = SYSTIMESTAMP
-                    WHERE id = :jid
-                    """,
-                    {
-                        "st": status,
-                        "proc": processed_rows,
-                        "acc": accepted_rows,
-                        "rej": rejected_rows,
-                        "hfx": held_fx_rows,
-                        "dup": duplicate_rows,
-                        "chk": last_checkpoint_row,
-                        "sjson": summary_json,
-                        "ecode": error_code,
-                        "emsg": error_message,
-                        "comp": completed_at,
-                        "jid": uuid_to_raw16(job_id),
-                    },
-                )
+                cur.execute(sql, params)
             conn.commit()
 
     def confirm_job_mapping(
@@ -1469,3 +1456,4 @@ class OracleETLRepository:
                     )
                     for r in cur.fetchall()
                 ]
+

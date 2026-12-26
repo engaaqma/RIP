@@ -39,8 +39,13 @@ logger = get_logger(__name__)
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings: Settings = app.state.settings
     configure_logging(settings.log_level)
-    yield
     oracle_pool: OraclePoolManager | None = getattr(app.state, "oracle_pool", None)
+    if oracle_pool is not None:
+        try:
+            oracle_pool.init_pools()
+        except Exception as exc:
+            logger.warning("oracle_pool_init_failed", error=str(exc))
+    yield
     if oracle_pool is not None:
         oracle_pool.close()
 

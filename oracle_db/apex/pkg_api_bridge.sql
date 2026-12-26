@@ -96,6 +96,37 @@ AS
             RETURN FALSE;
     END try_refresh_access_token;
 
+    FUNCTION extract_sid_from_jwt(p_jwt IN VARCHAR2) RETURN VARCHAR2 IS
+        v_dot1    PLS_INTEGER;
+        v_dot2    PLS_INTEGER;
+        v_b64     VARCHAR2(4000);
+        v_pad     PLS_INTEGER;
+        v_payload VARCHAR2(4000);
+    BEGIN
+        v_dot1 := INSTR(p_jwt, '.', 1, 1);
+        v_dot2 := INSTR(p_jwt, '.', 1, 2);
+        IF v_dot1 = 0 OR v_dot2 = 0 THEN
+            RETURN NULL;
+        END IF;
+
+        v_b64 := SUBSTR(p_jwt, v_dot1 + 1, v_dot2 - v_dot1 - 1);
+        v_b64 := REPLACE(REPLACE(v_b64, '-', '+'), '_', '/');
+        v_pad := MOD(LENGTH(v_b64), 4);
+        IF v_pad > 0 THEN
+            v_b64 := v_b64 || RPAD('=', 4 - v_pad, '=');
+        END IF;
+
+        v_payload := UTL_RAW.CAST_TO_VARCHAR2(
+            UTL_ENCODE.BASE64_DECODE(UTL_RAW.CAST_TO_RAW(v_b64))
+        );
+
+        APEX_JSON.PARSE(v_payload);
+        RETURN APEX_JSON.GET_VARCHAR2('sid');
+    EXCEPTION
+        WHEN OTHERS THEN
+            RETURN NULL;
+    END extract_sid_from_jwt;
+
     FUNCTION authenticate_user(
         p_username IN VARCHAR2,
         p_password IN VARCHAR2
@@ -132,6 +163,9 @@ AS
             v_access     := APEX_JSON.GET_VARCHAR2('access_token');
             v_refresh    := APEX_JSON.GET_VARCHAR2('refresh_token');
             v_role       := APEX_JSON.GET_VARCHAR2('role');
+            IF v_session_id IS NULL AND v_access IS NOT NULL THEN
+                v_session_id := extract_sid_from_jwt(v_access);
+            END IF;
 
             -- Restricted session items protected by Session State Protection (APX-05)
             APEX_UTIL.SET_SESSION_STATE('P_RIP_SESSION_ID', v_session_id);

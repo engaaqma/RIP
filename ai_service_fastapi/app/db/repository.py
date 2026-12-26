@@ -10,6 +10,7 @@ from uuid import UUID
 
 import oracledb
 
+from ai_service_fastapi.app.core.errors import AppError
 from ai_service_fastapi.app.core.ids import raw16_to_uuid, uuid7, uuid_to_raw16
 from ai_service_fastapi.app.db.oracle_client import OraclePoolManager
 from ai_service_fastapi.app.schemas.auth import (
@@ -389,15 +390,33 @@ class OracleAuthRepository:
         with self._pool.acquire_tenant_connection(session_id) as conn:
             with conn.cursor() as cur:
                 p_role = cur.var(oracledb.DB_TYPE_VARCHAR, 20)
-                cur.callproc(
-                    "RIP_OWNER.pkg_auth.switch_session_restaurant",
-                    [
-                        uuid_to_raw16(session_id),
-                        uuid_to_raw16(user_id),
-                        uuid_to_raw16(new_restaurant_id),
-                        p_role,
-                    ],
-                )
+                try:
+                    cur.callproc(
+                        "RIP_OWNER.pkg_auth.switch_session_restaurant",
+                        [
+                            uuid_to_raw16(session_id),
+                            uuid_to_raw16(user_id),
+                            uuid_to_raw16(new_restaurant_id),
+                            p_role,
+                        ],
+                    )
+                except oracledb.Error as exc:
+                    msg = str(exc)
+                    if "ORA-20403" in msg or "FORBIDDEN" in msg:
+                        raise AppError(
+                            status_code=403,
+                            code="FORBIDDEN",
+                            message_ar="?? ???? ????? ???? ?????? ???????.",
+                            message_en="No active membership for target restaurant.",
+                        ) from exc
+                    if "ORA-20401" in msg or "UNAUTHORIZED" in msg:
+                        raise AppError(
+                            status_code=401,
+                            code="UNAUTHORIZED",
+                            message_ar="?????? ??? ????? ?? ??????.",
+                            message_en="Session is invalid or expired.",
+                        ) from exc
+                    raise
             conn.commit()
             return str(p_role.getvalue())  # type: ignore[return-value]
 
