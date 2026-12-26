@@ -1,0 +1,93 @@
+/* ============================================================================
+ * Stage 7: RIP_APEX Custom Stylesheet (APX-09, APX-10, APX-11)
+ * Palette: Sage & Saffron (Light + Dark Mode) | Self-hosted fonts only (no CDN)
+ * ============================================================================ */
+
+@font-face {
+  font-family: "RIP-Cairo";
+  src: url("fonts/Cairo-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "RIP-Cairo";
+  src: url("fonts/Cairo-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --rip-primary: #1f4e3d;
+  --rip-accent: #d4a24c;
+  --rip-bg: #faf7f2;
+  --rip-surface: #ffffff;
+  --rip-text: #18231e;
+  --rip-muted: #52635b;
+  --rip-border: #dce3de;
+  --rip-danger: #b42318;
+  --rip-success: #166534;
+}
+
+html[data-theme="dark"],
+body.t-PageBody--dark {
+  --rip-primary: #4fa383;
+  --rip-accent: #e0b563;
+  --rip-bg: #0f1512;
+  --rip-surface: #17201b;
+  --rip-text: #eef3f0;
+  --rip-muted: #9eb0a7;
+  --rip-border: #2a3931;
+}
+
+html[dir="rtl"] body,
+body {
+  font-family: "RIP-Cairo", "Segoe UI", Tahoma, sans-serif;
+  background-color: var(--rip-bg);
+  color: var(--rip-text);
+  direction: rtl;
+}
+
+.rip-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.rip-kpi-card {
+  background: var(--rip-surface);
+  border: 1px solid var(--rip-border);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+}
+
+.rip-kpi-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--rip-primary);
+}
+
+.rip-badge-saffron {
+  background-color: var(--rip-accent);
+  color: #141a17;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.rip-empty-state,
+.rip-error-state {
+  background: var(--rip-surface);
+  border: 1px dashed var(--rip-border);
+  border-radius: 12px;
+  padding: 2rem;
+  text-align: center;
+}
+
+.rip-error-state {
+  border-color: var(--rip-danger);
+}

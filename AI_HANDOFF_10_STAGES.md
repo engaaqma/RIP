@@ -23,7 +23,7 @@
 | **Stage 4 (4A + 4B)** | `P4` — Data Pipeline & Reconciliation (ETL) | 🟠 Under Review / 🟡 Testing (unit/mock pass; live Oracle/Arq pending) |
 | **Stage 5** | `P5` (Analytics & Charts) + `P11` (Algorithms Module) | 🟠 Under Review / 🟡 Testing (unit/Pandas/SQL-parity pass; live Oracle pending) |
 | **Stage 6** | `P6` (ML Models) + `P7` (Smart Offers Engine) | 🟠 Under Review / 🟡 Testing (unit/ML/offers pass; API contract frozen `0.6.0`; live Oracle pending) |
-| **Stage 7** | `P9` — Oracle APEX Web Dashboard (`RIP_APEX`) | ⬜ Not Started |
+| **Stage 7** | `P9` — Oracle APEX Web Dashboard (`RIP_APEX`) | 🟠 Under Review / 🟡 Testing (static/security pass; live Playwright E2E pending ORDS/APEX) |
 | **Stage 8** | `P10` — Flutter Mobile App | ⬜ Not Started |
 | **Stage 9** | `P8` (Temporary Laravel Gateway) + `P12` (Hardening & Demo) | ⬜ Not Started |
 | **Stage 10** | `P13` — Commercial Layer (Subscriptions, PDF/QR, Retention, TOTP, `RIP_ADMIN`, Production Deploy) | ⬜ Not Started |
