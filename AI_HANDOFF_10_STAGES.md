@@ -26,7 +26,7 @@
 | **Stage 7** | `P9` — Oracle APEX Web Dashboard (`RIP_APEX`) | 🟠 Under Review / 🟡 Testing (static/security pass; live Playwright E2E pending ORDS/APEX) |
 | **Stage 8** | `P10` — Flutter Mobile App | 🟠 Under Review / 🟡 Testing (dart analyze + unit/widget pass; Android emulator integration pending) |
 | **Stage 9** | `P8` (Temporary Laravel Gateway) + `P12` (Hardening & Demo) | 🟠 Under Review / 🟡 Testing (API-03 parity, API-10 removal & backup drill pass; live Data Pump pending) |
-| **Stage 10** | `P13` — Commercial Layer (Subscriptions, PDF/QR, Retention, TOTP, `RIP_ADMIN`, Production Deploy) | ⬜ Not Started |
+| **Stage 10** | `P13` — Commercial Layer (Subscriptions, PDF/QR, Retention, TOTP, `RIP_ADMIN`, Production Deploy) | 🟠 Under Review / 🟡 Testing (subscriptions, PDF/QR, Retention, TOTP & Caddy/deploy ready; live Docker/Locust pending) |
 
 ---
 

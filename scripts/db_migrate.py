@@ -93,6 +93,17 @@ MIGRATIONS: list[MigrationStep] = [
         sql_path=SCHEMA_DIR / "05_stage6_ml_offers_tables.sql",
         rollback_path=ROLLBACK_DIR / "05_stage6_ml_offers_tables_rollback.sql",
     ),
+    MigrationStep(
+        version="013_stage10_commercial_tables",
+        description="Stage 10 plans, subscriptions, receipts, TOTP, scheduler_locks, Trial seeder",
+        sql_path=SCHEMA_DIR / "06_stage10_commercial_tables.sql",
+        rollback_path=ROLLBACK_DIR / "06_stage10_commercial_tables_rollback.sql",
+    ),
+    MigrationStep(
+        version="014_stage10_pkg_commercial",
+        description="Stage 10 pkg_commercial public receipt verify and pkg_retention",
+        sql_path=PLSQL_DIR / "pkg_commercial.sql",
+    ),
 ]
 
 

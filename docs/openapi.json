@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Restaurant Intelligence Platform (RIP) API",
-    "description": "Identity, Tenant Isolation, ETL Pipeline, Analytics, ML & Smart Offers (Stages 1-6)",
-    "version": "0.6.0"
+    "description": "Identity, Tenant Isolation, ETL, Analytics, ML, Offers & Commercial (Stages 1-10)",
+    "version": "1.0.0"
   },
   "paths": {
     "/healthz": {
@@ -3310,6 +3310,618 @@
           }
         }
       }
+    },
+    "/api/v1/subscription/me": {
+      "get": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Get My Subscription",
+        "operationId": "get_my_subscription_api_v1_subscription_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receipts": {
+      "get": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "List My Receipts",
+        "operationId": "list_my_receipts_api_v1_receipts_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReceiptResponse"
+                  },
+                  "title": "Response List My Receipts Api V1 Receipts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/receipts/{receipt_id}/pdf": {
+      "get": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Download Receipt Pdf",
+        "operationId": "download_receipt_pdf_api_v1_receipts__receipt_id__pdf_get",
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Receipt Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/verify/{token}": {
+      "get": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Public Verify Receipt",
+        "operationId": "public_verify_receipt_verify__token__get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicVerifyReceiptResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/plans": {
+      "get": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin List Plans",
+        "operationId": "admin_list_plans_api_v1_admin_plans_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlanResponse"
+                  },
+                  "title": "Response Admin List Plans Api V1 Admin Plans Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin Create Plan",
+        "operationId": "admin_create_plan_api_v1_admin_plans_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/payments": {
+      "post": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin Record Manual Payment",
+        "operationId": "admin_record_manual_payment_api_v1_admin_payments_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualPaymentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/receipts/{receipt_id}/void": {
+      "post": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin Void Receipt",
+        "operationId": "admin_void_receipt_api_v1_admin_receipts__receipt_id__void_post",
+        "parameters": [
+          {
+            "name": "receipt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Receipt Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidReceiptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/platform-summary": {
+      "get": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin Platform Summary",
+        "operationId": "admin_platform_summary_api_v1_admin_platform_summary_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSummaryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/totp/enroll": {
+      "post": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin Enroll Totp",
+        "operationId": "admin_enroll_totp_api_v1_admin_totp_enroll_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/totp/verify": {
+      "post": {
+        "tags": [
+          "commercial"
+        ],
+        "summary": "Admin Verify Totp",
+        "operationId": "admin_verify_totp_api_v1_admin_totp_verify_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpVerifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5524,6 +6136,70 @@
         "type": "object",
         "title": "LogoutRequest"
       },
+      "ManualPaymentRequest": {
+        "properties": {
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Restaurant Id"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id"
+          },
+          "payment_method": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Payment Method"
+          },
+          "payment_reference": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 2,
+            "title": "Payment Reference"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "YER"
+          },
+          "period_months": {
+            "type": "integer",
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "Period Months",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "restaurant_id",
+          "plan_id",
+          "payment_method",
+          "payment_reference",
+          "amount"
+        ],
+        "title": "ManualPaymentRequest"
+      },
       "MappingSuggestionItem": {
         "properties": {
           "source_column": {
@@ -5948,6 +6624,234 @@
         ],
         "title": "PeriodComparisonSummary"
       },
+      "PlanCreateRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Code"
+          },
+          "name_ar": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Name Ar"
+          },
+          "name_en": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Name En"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Price"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "YER"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "trial",
+              "monthly",
+              "yearly"
+            ],
+            "title": "Period",
+            "default": "monthly"
+          },
+          "max_branches": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Max Branches"
+          },
+          "max_users": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Users"
+          },
+          "max_upload_mb": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Upload Mb"
+          },
+          "max_rows_per_upload": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 100.0,
+            "title": "Max Rows Per Upload"
+          },
+          "history_months": {
+            "type": "integer",
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "History Months"
+          },
+          "features": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Features"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name_ar",
+          "name_en",
+          "price",
+          "max_branches",
+          "max_users",
+          "max_upload_mb",
+          "max_rows_per_upload",
+          "history_months"
+        ],
+        "title": "PlanCreateRequest"
+      },
+      "PlanResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name_ar": {
+            "type": "string",
+            "title": "Name Ar"
+          },
+          "name_en": {
+            "type": "string",
+            "title": "Name En"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "trial",
+              "monthly",
+              "yearly"
+            ],
+            "title": "Period"
+          },
+          "max_branches": {
+            "type": "integer",
+            "title": "Max Branches"
+          },
+          "max_users": {
+            "type": "integer",
+            "title": "Max Users"
+          },
+          "max_upload_mb": {
+            "type": "integer",
+            "title": "Max Upload Mb"
+          },
+          "max_rows_per_upload": {
+            "type": "integer",
+            "title": "Max Rows Per Upload"
+          },
+          "history_months": {
+            "type": "integer",
+            "title": "History Months"
+          },
+          "features": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Features"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name_ar",
+          "name_en",
+          "price",
+          "currency",
+          "period",
+          "max_branches",
+          "max_users",
+          "max_upload_mb",
+          "max_rows_per_upload",
+          "history_months",
+          "features",
+          "is_active"
+        ],
+        "title": "PlanResponse"
+      },
+      "PlatformSummaryResponse": {
+        "properties": {
+          "active_count": {
+            "type": "integer",
+            "title": "Active Count"
+          },
+          "trial_count": {
+            "type": "integer",
+            "title": "Trial Count"
+          },
+          "expired_count": {
+            "type": "integer",
+            "title": "Expired Count"
+          },
+          "suspended_count": {
+            "type": "integer",
+            "title": "Suspended Count"
+          },
+          "income_by_currency": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Income By Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active_count",
+          "trial_count",
+          "expired_count",
+          "suspended_count",
+          "income_by_currency"
+        ],
+        "title": "PlatformSummaryResponse"
+      },
       "PreviewRowPair": {
         "properties": {
           "row_number": {
@@ -6111,6 +7015,65 @@
           "source_channel"
         ],
         "title": "ProductCostResponse"
+      },
+      "PublicVerifyReceiptResponse": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "receipt_number": {
+            "type": "string",
+            "title": "Receipt Number"
+          },
+          "restaurant_short_name": {
+            "type": "string",
+            "title": "Restaurant Short Name"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Period Start"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "title": "Period End"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "voided"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "valid",
+          "receipt_number",
+          "restaurant_short_name",
+          "amount",
+          "currency",
+          "period_start",
+          "period_end",
+          "status"
+        ],
+        "title": "PublicVerifyReceiptResponse"
       },
       "PurchaseInvoiceCreateRequest": {
         "properties": {
@@ -6288,6 +7251,94 @@
           "items_count"
         ],
         "title": "PurchaseInvoiceResponse"
+      },
+      "ReceiptResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Restaurant Id"
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Subscription Id"
+          },
+          "receipt_number": {
+            "type": "string",
+            "title": "Receipt Number"
+          },
+          "payment_method": {
+            "type": "string",
+            "title": "Payment Method"
+          },
+          "payment_reference": {
+            "type": "string",
+            "title": "Payment Reference"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "YER",
+              "SAR",
+              "USD"
+            ],
+            "title": "Currency"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Period Start"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "title": "Period End"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "voided"
+            ],
+            "title": "Status"
+          },
+          "verify_url": {
+            "type": "string",
+            "title": "Verify Url"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "restaurant_id",
+          "subscription_id",
+          "receipt_number",
+          "payment_method",
+          "payment_reference",
+          "amount",
+          "currency",
+          "period_start",
+          "period_end",
+          "status",
+          "verify_url",
+          "created_at"
+        ],
+        "title": "ReceiptResponse"
       },
       "RefreshRequest": {
         "properties": {
@@ -6500,6 +7551,118 @@
         ],
         "title": "SmartOfferItem"
       },
+      "SubscriptionSnapshot": {
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Subscription Id"
+          },
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Restaurant Id"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id"
+          },
+          "plan_code": {
+            "type": "string",
+            "title": "Plan Code"
+          },
+          "plan_name_ar": {
+            "type": "string",
+            "title": "Plan Name Ar"
+          },
+          "stored_status": {
+            "type": "string",
+            "enum": [
+              "trial",
+              "active",
+              "suspended",
+              "cancelled"
+            ],
+            "title": "Stored Status"
+          },
+          "effective_status": {
+            "type": "string",
+            "enum": [
+              "trial",
+              "active",
+              "expired",
+              "suspended",
+              "cancelled"
+            ],
+            "title": "Effective Status"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "grace_days": {
+            "type": "integer",
+            "title": "Grace Days"
+          },
+          "max_branches": {
+            "type": "integer",
+            "title": "Max Branches"
+          },
+          "max_users": {
+            "type": "integer",
+            "title": "Max Users"
+          },
+          "max_upload_mb": {
+            "type": "integer",
+            "title": "Max Upload Mb"
+          },
+          "max_rows_per_upload": {
+            "type": "integer",
+            "title": "Max Rows Per Upload"
+          },
+          "history_months": {
+            "type": "integer",
+            "title": "History Months"
+          },
+          "read_only_banner_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only Banner Ar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subscription_id",
+          "restaurant_id",
+          "plan_id",
+          "plan_code",
+          "plan_name_ar",
+          "stored_status",
+          "effective_status",
+          "start_date",
+          "end_date",
+          "grace_days",
+          "max_branches",
+          "max_users",
+          "max_upload_mb",
+          "max_rows_per_upload",
+          "history_months"
+        ],
+        "title": "SubscriptionSnapshot"
+      },
       "SuspendResponse": {
         "properties": {
           "status": {
@@ -6603,6 +7766,70 @@
           "expires_in"
         ],
         "title": "TokenPairResponse"
+      },
+      "TotpEnrollResponse": {
+        "properties": {
+          "secret": {
+            "type": "string",
+            "title": "Secret"
+          },
+          "provisioning_uri": {
+            "type": "string",
+            "title": "Provisioning Uri"
+          },
+          "qr_png_base64": {
+            "type": "string",
+            "title": "Qr Png Base64"
+          },
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recovery Codes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "secret",
+          "provisioning_uri",
+          "qr_png_base64",
+          "recovery_codes"
+        ],
+        "title": "TotpEnrollResponse"
+      },
+      "TotpVerifyRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 6,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "TotpVerifyRequest"
+      },
+      "TotpVerifyResponse": {
+        "properties": {
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "used_recovery_code": {
+            "type": "boolean",
+            "title": "Used Recovery Code",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "verified"
+        ],
+        "title": "TotpVerifyResponse"
       },
       "UpdateOfferStatusRequest": {
         "properties": {
@@ -6779,6 +8006,21 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VoidReceiptRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "VoidReceiptRequest"
       }
     }
   }

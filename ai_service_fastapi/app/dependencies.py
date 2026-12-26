@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from fastapi import Depends, Header, Request
@@ -12,6 +13,10 @@ from fastapi import Depends, Header, Request
 from ai_service_fastapi.app.config import Settings
 from ai_service_fastapi.app.core.errors import AppError
 from ai_service_fastapi.app.core.security import JwtService, PasswordService, hash_sha256
+from ai_service_fastapi.app.db.commercial_repository import (
+    CommercialRepository,
+    OracleCommercialRepository,
+)
 from ai_service_fastapi.app.db.etl_repository import ETLRepository, OracleETLRepository
 from ai_service_fastapi.app.db.ml_offers_repository import (
     MLOffersRepository,
@@ -146,17 +151,68 @@ def require_role(*allowed_roles: RoleType) -> Callable[[SessionPrincipal], Sessi
     return _guard
 
 
+def get_commercial_repo(request: Request) -> CommercialRepository:
+    override = getattr(request.app.state, "commercial_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return OracleCommercialRepository(get_oracle_pool(request))
+
+
+def _resolve_subscription_for_guard(
+    request: Request,
+    principal: SessionPrincipal,
+) -> Any:
+    if principal.is_platform_admin or principal.active_restaurant_id is None:
+        return None
+    override = getattr(request.app.state, "commercial_repo", None)
+    if override is not None:
+        return override.get_active_subscription_for_restaurant(principal.active_restaurant_id)
+    # In unit tests with mocked auth_repo and no live Oracle pool, skip DB lookup
+    if getattr(request.app.state, "auth_repo", None) is not None:
+        return None
+    comm_repo = OracleCommercialRepository(get_oracle_pool(request))
+    return comm_repo.get_active_subscription_for_restaurant(principal.active_restaurant_id)
+
+
 def require_read_access(
+    request: Request,
     principal: SessionPrincipal = Depends(get_current_principal),
 ) -> SessionPrincipal:
-    """Read guard (API-13): allows active users in Stage 3; enforces subscription in Stage 10."""
+    """Central read guard (API-13, COM-02..04): blocks suspended; allows expired read-only."""
+    sub = _resolve_subscription_for_guard(request, principal)
+    if sub is not None and sub.effective_status == "suspended":
+        raise AppError(
+            status_code=403,
+            code="ACCOUNT_SUSPENDED",
+            message_ar="تم تعليق اشتراك هذا المطعم. تواصل مع إدارة المنصة.",
+            message_en="Restaurant subscription is suspended.",
+        )
     return principal
 
 
 def require_write_access(
+    request: Request,
     principal: SessionPrincipal = Depends(get_current_principal),
 ) -> SessionPrincipal:
-    """Write guard (API-13): allows active users in Stage 3; blocks expired in Stage 10."""
+    """Central write guard (API-13, COM-02..04): blocks suspended and expired writes."""
+    sub = _resolve_subscription_for_guard(request, principal)
+    if sub is not None:
+        if sub.effective_status == "suspended":
+            raise AppError(
+                status_code=403,
+                code="ACCOUNT_SUSPENDED",
+                message_ar="تم تعليق اشتراك هذا المطعم. تواصل مع إدارة المنصة.",
+                message_en="Restaurant subscription is suspended.",
+            )
+        if sub.effective_status in {"expired", "cancelled"}:
+            raise AppError(
+                status_code=403,
+                code="SUBSCRIPTION_EXPIRED",
+                message_ar=(
+                    "انتهى اشتراكك؛ الحساب في وضع القراءة فقط. جدّد الاشتراك للتعديل أو الرفع."
+                ),
+                message_en="Subscription expired; account is read-only. Renew to perform writes.",
+            )
     return principal
 
 

@@ -22,6 +22,7 @@ from ai_service_fastapi.app.routers import (
     algorithms,
     analytics,
     auth,
+    commercial,
     health,
     ml,
     offers,
@@ -52,15 +53,16 @@ def create_app(
     auth_repo: Any | None = None,
     etl_repo: Any | None = None,
     ml_offers_repo: Any | None = None,
+    commercial_repo: Any | None = None,
     storage_backend: Any | None = None,
     job_dispatcher: Any | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
     app = FastAPI(
         title="Restaurant Intelligence Platform (RIP) API",
-        version="0.6.0",
+        version="1.0.0",
         description=(
-            "Identity, Tenant Isolation, ETL Pipeline, Analytics, ML & Smart Offers (Stages 1-6)"
+            "Identity, Tenant Isolation, ETL, Analytics, ML, Offers & Commercial (Stages 1-10)"
         ),
         lifespan=_lifespan,
     )
@@ -75,6 +77,8 @@ def create_app(
         app.state.etl_repo = etl_repo
     if ml_offers_repo is not None:
         app.state.ml_offers_repo = ml_offers_repo
+    if commercial_repo is not None:
+        app.state.commercial_repo = commercial_repo
     if storage_backend is not None:
         app.state.storage_backend = storage_backend
     if job_dispatcher is not None:
@@ -157,6 +161,7 @@ def create_app(
     app.include_router(algorithms.router)
     app.include_router(ml.router)
     app.include_router(offers.router)
+    app.include_router(commercial.router)
 
     return app
 
