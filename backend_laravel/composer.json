@@ -1,0 +1,9 @@
+{
+  "name": "rip/backend-laravel-gateway",
+  "description": "Temporary stateless HTTP passthrough gateway (:8000 -> FastAPI :8001) for defense phase (API-09).",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": "^8.2"
+  }
+}

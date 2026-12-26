@@ -1,0 +1,14 @@
+# RIP — OWASP Top 10 Security Review (`P12`)
+
+| # | الفئة (OWASP Top 10) | التطبيق في FastAPI & Python | التطبيق في Oracle PL/SQL & APEX | حالة التحقق |
+|---|---|---|---|---|
+| **A01** | Broken Access Control | `require_role` مركزي على كل route (`API-12`)، حظر `RIP_ADMIN` من بيانات المطاعم (`403`)، عزل المستأجر عبر `pkg_ctx.set_tenant(session_id)` (`TEN-05/06`) | 5 حسابات بأقل صلاحيات (`QUOTA 0`)، `WITH CHECK OPTION` على كل `v_*`، `Authorization Schemes` في APEX (`APX-04`)، `Session State Protection` وعناصر مقيّدة (`APX-05`) | ✅ مُختبر آلياً |
+| **A02** | Cryptographic Failures | كلمات المرور بـ `argon2id`، تجديد JWT بـ `kid` rotation، تجزئة Refresh Token ومفاتيح التكامل بـ `SHA-256`، لا أسرار في السجلات (`LOG-03`) | `RIP_PWD_PROFILE`، لا تخزين لكلمات المرور بنص واضح، `HttpOnly/Secure/SameSite` في APEX (`APX-07`) | ✅ مُختبر آلياً |
+| **A03** | Injection | التحقق الصارم عبر Pydantic v2، تطهير Formula Injection (`= + - @`) في `upload_security.py` (`ETL-14`)، عدم دمج SQL | Bind variables فقط (`APX-06`)، منع دمج النصوص في الاستعلامات، هروب مخرجات APEX | ✅ مُختبر آلياً |
+| **A04** | Insecure Design | حماية الهامش `min_margin_pct` بلا قيمة افتراضية (`OFR-03`)، بوابة البيانات (`AI-03`)، حدود الخوارزميات (`ALG-05`: 5000 عنصر / 10ث) | فصل `RIP_APEX` عن `RIP_ADMIN` (`APX-01`)، `ai_offers` اقتراحات فقط بلا تطبيق تلقائي (`OFR-06`) | ✅ مُختبر آلياً |
+| **A05** | Security Misconfiguration | CORS صارم بلا أصل APEX (`API-07`)، رؤوس `nosniff` / `Referrer-Policy` / `HSTS`، منع `SYS`/`RIP_OWNER` في Pool (`TEN-11`) | `REVOKE ... FROM PUBLIC` (`DB-07`)، `X-Frame-Options: DENY` و`CSP` و`font-src 'self'` (`APX-07/10`) | ✅ مُختبر آلياً |
+| **A06** | Vulnerable Components | إصدارات مثبّتة في `requirements.txt` (`INF-10`)، فحص تراخيص MIT/BSD/Apache (`ADR-0002`)، منع `.xls` (`ETL-14`) | تقييد الإضافات والمكتبات؛ عدم استخدام مكتبات خارجية في APEX JS/CSS (`APX-11`) | ✅ موثّق |
+| **A07** | Identification & Auth Failures | قفل تصاعدي (`AUT-07`)، Redis Rate Limiting بوضع `fail-closed` (`AUT-08`)، كشف سرقة Refresh Token وإلغاء العائلة (`AUT-04/05`) | مصادقة APEX مخصصة عبر FastAPI (`AUT-12`)، لا تحقق محلي لكلمة المرور في APEX (`APX-03`) | ✅ مُختبر آلياً |
+| **A08** | Software & Data Integrity | `SHA-256` للملفات (`ETL-10`)، فحص Magic Bytes ومنع Zip Bomb (`ETL-14`)، checksums للهجرة (`db_migrate.py`) | `chk_*` constraints، سجل `audit_logs` غير قابل للتعديل (`trg_audit_logs_immutable`) | ✅ مُختبر آلياً |
+| **A09** | Logging & Monitoring | `structlog` JSON مع `request_id` وحجب الأسرار (`LOG-03`)، عدم تسريب Stack Trace أو SQL (`SEC-09`) | تسجيل أحداث المصادقة والحظر والإداريات في `audit_logs` | ✅ مُختبر آلياً |
+| **A10** | SSRF | عدم وجود جلب روابط خارجية من مدخلات المستخدم؛ عزل الشبكة الداخلية (`ARC-05`) | استدعاءات `APEX_WEB_SERVICE` محصورة على `pkg_api_config.get_base_url()` (`ARC-27`) | ✅ مُختبر آلياً |
