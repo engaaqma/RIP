@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess  # noqa: S404
+import sys
 import time
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def test_laravel_gateway_stateless_and_contract_parity_api_03() -> None:
     env_api["PYTHONPATH"] = str(ROOT)
     api_proc = subprocess.Popen(  # noqa: S603
         [
-            "/home/antigravity/RIP/.venv/bin/python",
+            sys.executable,
             "-m",
             "uvicorn",
             "ai_service_fastapi.app.main:app",
@@ -136,7 +137,7 @@ def test_automated_laravel_removal_api_10(tmp_path: Path) -> None:
     assert ":8001" in flutter_cfg and ":8000" not in flutter_cfg
 
     res = subprocess.run(  # noqa: S603
-        ["/home/antigravity/RIP/.venv/bin/python", "scripts/ci_checks.py"],
+        [sys.executable, "scripts/ci_checks.py"],
         cwd=str(temp_repo),
         capture_output=True,
         text=True,
