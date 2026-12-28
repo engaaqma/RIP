@@ -1,5 +1,7 @@
 # Restaurant Intelligence Platform (RIP)
 
+> Business-intelligence and analytics platform for restaurant owners and managers, built with Oracle Database Free, Oracle APEX, FastAPI, Redis, and Flutter. **Status: in development — phases 1–3 are prepared; Docker integration testing is next.** The detailed documentation below is in Arabic.
+
 منصة ذكاء أعمال وتحليل إدارية وتجارية لأصحاب المطاعم ومديريها مبنية بأدوات مجانية ومفتوحة المصدر (`Oracle Database Free` + `Oracle APEX` + `FastAPI` + `Redis` + `Flutter`).
 
 > **حالة المشروع الحالية:** تم إعداد ملفات المراحل 1 و2 و3، وبانتظار تثبيت بيئة Docker (`Oracle Free` + `ORDS/APEX` + `Redis`) لتنفيذ اختبارات التكامل والعزل على بيئة نظيفة وفق `PRO-07`.
@@ -12,7 +14,7 @@
 - `infra/`: ملفات `docker-compose.yml`، `Dockerfile.api`، وتهيئة بيئة Oracle/ORDS/APEX.
 - `scripts/`: مشغّل الهجرة `db_migrate.py`، وسكربت Bootstrap لأول Platform Admin.
 - `sample_data/`: ملفات المبيعات العربية والإنجليزية والقالب القياسي.
-- `docs/`: الدستور [PROJECT_RULES.md](file:///d:/Personal%20Projects/RIP/docs/PROJECT_RULES.md)، المتابعة [PROGRESS.md](file:///d:/Personal%20Projects/RIP/docs/PROGRESS.md)، المعمارية، المتطلبات، وملفات ADR.
+- `docs/`: الدستور [PROJECT_RULES.md](docs/PROJECT_RULES.md)، المتابعة [PROGRESS.md](docs/PROGRESS.md)، المعمارية، المتطلبات، وملفات ADR.
 - `tests/`: اختبارات الوحدة والأمان والعزل والكتالوج.
 
 ## 2. المتطلبات المسبقة للتشغيل المحلي (`ARC-05`)
@@ -32,7 +34,7 @@ cp .env.example .env
 ```bash
 docker compose -f infra/docker-compose.yml up -d
 ```
-> **ملاحظة حول Oracle APEX / ORDS:** راجع [infra/oracle_init/README.md](file:///d:/Personal%20Projects/RIP/infra/oracle_init/README.md) لتفاصيل تفعيل `FREEPDB1`، وتثبيت `ORDS`/`APEX`، وضبط `Network ACL` والتحقق من دعم `RTL / Dark Mode`.
+> **ملاحظة حول Oracle APEX / ORDS:** راجع [infra/oracle_init/README.md](infra/oracle_init/README.md) لتفاصيل تفعيل `FREEPDB1`، وتثبيت `ORDS`/`APEX`، وضبط `Network ACL` والتحقق من دعم `RTL / Dark Mode`.
 
 ### ج) ترحيل قاعدة البيانات وإنشاء أول مدير منصة
 ```bash
@@ -58,7 +60,7 @@ pytest tests/unit tests/security -v
 *(اختبارات Oracle وRedis التكاملية تُشغَّل عبر `pytest tests/integration -v` بعد تشغيل حاويات Docker).*
 
 ## 4. الوثائق المرجعية
-- [الدستور النهائي PROJECT_RULES.md](file:///d:/Personal%20Projects/RIP/docs/PROJECT_RULES.md)
-- [لوحة متابعة المراحل PROGRESS.md](file:///d:/Personal%20Projects/RIP/docs/PROGRESS.md)
-- [المعمارية architecture.md](file:///d:/Personal%20Projects/RIP/docs/architecture.md)
-- [المتطلبات REQUIREMENTS.md](file:///d:/Personal%20Projects/RIP/docs/REQUIREMENTS.md)
+- [الدستور النهائي PROJECT_RULES.md](docs/PROJECT_RULES.md)
+- [لوحة متابعة المراحل PROGRESS.md](docs/PROGRESS.md)
+- [المعمارية architecture.md](docs/architecture.md)
+- [المتطلبات REQUIREMENTS.md](docs/REQUIREMENTS.md)
